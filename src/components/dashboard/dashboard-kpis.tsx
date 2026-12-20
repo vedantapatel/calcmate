@@ -94,25 +94,29 @@ export function DashboardKpis({
     {
       label: 'Active Employees',
       value: String(activeEmployees),
+      secondaryValue: null as string | null,
       sub: 'Registered technicians',
       icon: Users,
     },
     {
       label: 'Total Issued',
       value: formatLengthFt(stats.totalIssuedLengthFt, precision),
-      sub: `${stats.issueCount} issues · ${formatWeightG(stats.totalIssuedWeightG)}`,
+      secondaryValue: formatWeightG(stats.totalIssuedWeightG),
+      sub: `${stats.issueCount} issues`,
       icon: ArrowUpRight,
     },
     {
       label: 'Total Returned',
       value: formatLengthFt(stats.totalReturnedLengthFt, precision),
-      sub: formatWeightG(stats.totalReturnedWeightG),
+      secondaryValue: formatWeightG(stats.totalReturnedWeightG),
+      sub: 'Returned to store',
       icon: RotateCcw,
     },
     {
       label: 'Net Consumption',
       value: formatLengthFt(stats.netLengthFt, precision),
-      sub: formatWeightG(stats.netWeightG),
+      secondaryValue: formatWeightG(stats.netWeightG),
+      sub: 'Issued minus returned',
       icon: PackageCheck,
     },
   ];
@@ -165,6 +169,11 @@ export function DashboardKpis({
                   <p className="mt-2.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
                     {kpi.value}
                   </p>
+                  {kpi.secondaryValue && (
+                    <p className="mt-0.5 font-mono text-sm font-semibold text-slate-700 tabular-nums">
+                      {kpi.secondaryValue}
+                    </p>
+                  )}
                   <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
                 </CardContent>
               </Card>

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import Decimal from 'decimal.js';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   MapPin,
@@ -13,14 +14,19 @@ import {
   X,
   AlertCircle,
   PackageCheck,
+  CheckCircle2,
+  Clock,
+  XCircle,
 } from 'lucide-react';
 import {
   createSiteAction,
   deleteSiteAction,
   deleteSiteEntryAction,
 } from '@/lib/actions/sites';
+import { reviewEmployeeReturnRequestAction } from '@/lib/actions/transactions';
 import type {
   Employee,
+  EmployeeReturnRequest,
   IssueTransaction,
   IssueWithBalance,
   PipeWithActiveCalibration,
@@ -42,6 +48,7 @@ interface SitesClientProps {
   openIssues: IssueWithBalance[];
   issues: IssueTransaction[];
   returns: ReturnTransaction[];
+  returnRequests?: EmployeeReturnRequest[];
   returnToleranceG: string;
   timezone: string;
   precision: number;
@@ -55,6 +62,7 @@ export function SitesClient({
   openIssues,
   issues: initialIssues,
   returns,
+  returnRequests: initialReturnRequests = [],
   returnToleranceG,
   timezone,
   precision,
@@ -124,6 +132,64 @@ export function SitesClient({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [returnRequests, setReturnRequests] =
+    useState<EmployeeReturnRequest[]>(initialReturnRequests);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<EmployeeReturnRequest | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const employeeNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const e of employees) {
+      m.set(e.id, e.full_name);
+    }
+    return m;
+  }, [employees]);
+
+  const siteReturnRequests = useMemo(
+    () => returnRequests.filter((r) => r.site_name === selectedSite),
+    [returnRequests, selectedSite]
+  );
+
+  async function handleVerifyRequest(req: EmployeeReturnRequest) {
+    setReviewingId(req.id);
+    setReviewError(null);
+    const res = await reviewEmployeeReturnRequestAction(req.id, 'verified');
+    setReviewingId(null);
+    if (!res.ok) {
+      setReviewError(res.error);
+      return;
+    }
+    setReturnRequests((prev) =>
+      prev.map((r) => (r.id === req.id ? res.data : r))
+    );
+    router.refresh();
+  }
+
+  async function handleConfirmReject(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    setReviewingId(rejectTarget.id);
+    setReviewError(null);
+    const res = await reviewEmployeeReturnRequestAction(
+      rejectTarget.id,
+      'rejected',
+      rejectReason
+    );
+    setReviewingId(null);
+    if (!res.ok) {
+      setReviewError(res.error);
+      return;
+    }
+    setReturnRequests((prev) =>
+      prev.map((r) => (r.id === rejectTarget.id ? res.data : r))
+    );
+    setRejectTarget(null);
+    setRejectReason('');
+    router.refresh();
+  }
+
   const pipeTypeMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const p of pipes) {
@@ -131,6 +197,80 @@ export function SitesClient({
     }
     return m;
   }, [pipes]);
+
+  const pipeCalMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of pipes) {
+      if (p.active_calibration?.grams_per_foot) {
+        m.set(p.id, p.active_calibration.grams_per_foot);
+      }
+    }
+    return m;
+  }, [pipes]);
+
+  const [slipMap, setSlipMap] = useState<
+    Record<string, { slipFt: string; slipG: string }>
+  >(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem('umiya_site_slip_data');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  function updateSlipEntry(
+    site: string,
+    pipeId: string,
+    field: 'slipFt' | 'slipG',
+    val: string
+  ) {
+    const key = `${site}::${pipeId}`;
+    const calStr = pipeCalMap.get(pipeId);
+
+    setSlipMap((prev) => {
+      const cur = prev[key] || { slipFt: '', slipG: '' };
+      const next = { ...cur, [field]: val };
+
+      if (calStr) {
+        try {
+          const cal = new Decimal(calStr);
+          if (cal.gt(0)) {
+            if (field === 'slipFt') {
+              if (!val.trim()) {
+                next.slipG = '';
+              } else {
+                const f = new Decimal(val.trim());
+                if (f.isFinite() && f.gte(0)) {
+                  next.slipG = f.times(cal).toDecimalPlaces(1, Decimal.ROUND_HALF_UP).toString();
+                }
+              }
+            } else {
+              if (!val.trim()) {
+                next.slipFt = '';
+              } else {
+                const g = new Decimal(val.trim());
+                if (g.isFinite() && g.gte(0)) {
+                  next.slipFt = g.div(cal).toDecimalPlaces(precision, Decimal.ROUND_HALF_UP).toString();
+                }
+              }
+            }
+          }
+        } catch {
+          // ignore partial input
+        }
+      }
+
+      const updated = { ...prev, [key]: next };
+      try {
+        window.localStorage.setItem('umiya_site_slip_data', JSON.stringify(updated));
+      } catch {
+        // ignore storage errors
+      }
+      return updated;
+    });
+  }
 
   const returnsByIssue = useMemo(() => {
     const m = new Map<string, ReturnTransaction[]>();
@@ -206,6 +346,7 @@ export function SitesClient({
     const byMaterial = new Map<
       string,
       {
+        pipeId: string;
         pipeLabel: string;
         materialType: string;
         issuedG: number;
@@ -224,6 +365,7 @@ export function SitesClient({
       if (e.entryStatus === 'pending') pendingCount += 1;
 
       const prev = byMaterial.get(e.pipeId) || {
+        pipeId: e.pipeId,
         pipeLabel: e.pipeLabel,
         materialType: e.materialType,
         issuedG: 0,
@@ -486,7 +628,7 @@ export function SitesClient({
                     <p className="font-mono text-lg font-bold text-slate-900 mt-1">
                       {formatLengthFt(siteTotals.totalIssuedFt, precision)}
                     </p>
-                    <p className="font-mono text-xs text-slate-500">
+                    <p className="font-mono text-sm font-semibold text-slate-700">
                       {formatWeightG(siteTotals.totalIssuedG)}
                     </p>
                   </CardContent>
@@ -499,7 +641,7 @@ export function SitesClient({
                     <p className="font-mono text-lg font-bold text-emerald-700 mt-1">
                       {formatLengthFt(siteTotals.totalReturnedFt, precision)}
                     </p>
-                    <p className="font-mono text-xs text-slate-500">
+                    <p className="font-mono text-sm font-semibold text-emerald-700/80">
                       {formatWeightG(siteTotals.totalReturnedG)}
                     </p>
                   </CardContent>
@@ -512,20 +654,23 @@ export function SitesClient({
                     <p className="font-mono text-lg font-bold text-[#9F4D27] mt-1">
                       {formatLengthFt(siteTotals.netFt, precision)}
                     </p>
-                    <p className="font-mono text-xs text-slate-500">
+                    <p className="font-mono text-sm font-semibold text-[#9F4D27]/80">
                       {formatWeightG(siteTotals.netG)}
                     </p>
                   </CardContent>
                 </Card>
               </div>
 
-              {/* Material-wise Calculation Breakdown */}
+              {/* Material-wise Calculation & Compare to Slip Data */}
               <Card>
                 <CardHeader className="border-b border-[#E7E2DA]">
                   <CardTitle className="text-base flex items-center gap-2">
                     <PackageCheck className="h-4 w-4 text-[#B85D32]" />
-                    Material-wise Calculation ({selectedSite})
+                    Material-wise Calculation &amp; Slip Comparison ({selectedSite})
                   </CardTitle>
+                  <CardDescription>
+                    Enter optional slip usage (ft or g) to compare against actual entry net usage
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="p-0">
                   {siteTotals.materials.length === 0 ? (
@@ -538,32 +683,136 @@ export function SitesClient({
                         <thead className="bg-[#FAF8F5] uppercase text-slate-500 border-b border-[#E7E2DA]">
                           <tr>
                             <th className="px-4 py-2.5 font-semibold">Material</th>
-                            <th className="px-4 py-2.5 font-semibold">Type of Material</th>
+                            <th className="px-4 py-2.5 font-semibold">Type</th>
                             <th className="px-4 py-2.5 font-semibold text-right">Issued</th>
                             <th className="px-4 py-2.5 font-semibold text-right">Returned</th>
-                            <th className="px-4 py-2.5 font-semibold text-right">Net Used</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">Net Used (Entry)</th>
+                            <th className="px-4 py-2.5 font-semibold">Slip Data (Optional)</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">Compare / Difference</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E7E2DA]">
                           {siteTotals.materials.map((m) => {
                             const netFt = Math.max(0, m.issuedFt - m.returnedFt);
                             const netG = Math.max(0, m.issuedG - m.returnedG);
+                            const slip = slipMap[`${selectedSite}::${m.pipeId}`] || {
+                              slipFt: '',
+                              slipG: '',
+                            };
+                            const hasSlipFt =
+                              slip.slipFt.trim() !== '' && !Number.isNaN(Number(slip.slipFt));
+                            const hasSlipG =
+                              slip.slipG.trim() !== '' && !Number.isNaN(Number(slip.slipG));
+                            const diffFt = hasSlipFt ? netFt - Number(slip.slipFt) : null;
+                            const diffG = hasSlipG ? netG - Number(slip.slipG) : null;
+                            const isMatched =
+                              (diffFt !== null && Math.abs(diffFt) < 0.01) ||
+                              (diffFt === null && diffG !== null && Math.abs(diffG) < 0.5);
+
                             return (
-                              <tr key={m.pipeLabel}>
+                              <tr key={m.pipeId}>
                                 <td className="px-4 py-2.5 font-medium text-slate-800">
                                   {m.pipeLabel}
                                 </td>
                                 <td className="px-4 py-2.5 text-slate-600">
                                   {m.materialType}
                                 </td>
-                                <td className="px-4 py-2.5 text-right font-mono">
-                                  {formatLengthFt(m.issuedFt, precision)} ({formatWeightG(m.issuedG, 0)})
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  <p className="font-semibold text-slate-900">
+                                    {formatLengthFt(m.issuedFt, precision)}
+                                  </p>
+                                  <p className="text-slate-600 font-medium">
+                                    {formatWeightG(m.issuedG)}
+                                  </p>
                                 </td>
-                                <td className="px-4 py-2.5 text-right font-mono text-emerald-700">
-                                  {formatLengthFt(m.returnedFt, precision)} ({formatWeightG(m.returnedG, 0)})
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  <p className="font-semibold text-emerald-700">
+                                    {formatLengthFt(m.returnedFt, precision)}
+                                  </p>
+                                  <p className="text-emerald-700/80 font-medium">
+                                    {formatWeightG(m.returnedG)}
+                                  </p>
                                 </td>
-                                <td className="px-4 py-2.5 text-right font-mono font-semibold text-[#9F4D27]">
-                                  {formatLengthFt(netFt, precision)} ({formatWeightG(netG, 0)})
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  <p className="font-semibold text-[#9F4D27]">
+                                    {formatLengthFt(netFt, precision)}
+                                  </p>
+                                  <p className="text-[#9F4D27]/80 font-medium">
+                                    {formatWeightG(netG)}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-2.5 min-w-[180px]">
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <Input
+                                      type="number"
+                                      step="any"
+                                      min="0"
+                                      placeholder="Slip ft"
+                                      aria-label={`Slip length for ${m.pipeLabel}`}
+                                      value={slip.slipFt}
+                                      onChange={(e) =>
+                                        updateSlipEntry(
+                                          selectedSite,
+                                          m.pipeId,
+                                          'slipFt',
+                                          e.target.value
+                                        )
+                                      }
+                                      className="h-8 px-2 text-xs font-mono"
+                                    />
+                                    <Input
+                                      type="number"
+                                      step="any"
+                                      min="0"
+                                      placeholder="Slip g"
+                                      aria-label={`Slip weight for ${m.pipeLabel}`}
+                                      value={slip.slipG}
+                                      onChange={(e) =>
+                                        updateSlipEntry(
+                                          selectedSite,
+                                          m.pipeId,
+                                          'slipG',
+                                          e.target.value
+                                        )
+                                      }
+                                      className="h-8 px-2 text-xs font-mono"
+                                    />
+                                  </div>
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  {diffFt === null && diffG === null ? (
+                                    <span className="text-slate-400">—</span>
+                                  ) : isMatched ? (
+                                    <Badge variant="success">Matched</Badge>
+                                  ) : (
+                                    <div>
+                                      {diffFt !== null && (
+                                        <p
+                                          className={`font-semibold ${
+                                            diffFt > 0 ? 'text-red-700' : 'text-emerald-700'
+                                          }`}
+                                        >
+                                          {diffFt > 0 ? '+' : ''}
+                                          {diffFt.toFixed(precision)} ft
+                                        </p>
+                                      )}
+                                      {diffG !== null && (
+                                        <p
+                                          className={`text-[11px] font-medium ${
+                                            diffG > 0 ? 'text-red-600' : 'text-emerald-700/80'
+                                          }`}
+                                        >
+                                          {diffG > 0 ? '+' : ''}
+                                          {formatWeightG(diffG)}
+                                        </p>
+                                      )}
+                                      <p className="text-[10px] font-sans text-slate-500">
+                                        {(diffFt ?? diffG ?? 0) > 0
+                                          ? 'Entry > Slip'
+                                          : 'Entry < Slip'}
+                                      </p>
+                                    </div>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -574,6 +823,127 @@ export function SitesClient({
                   )}
                 </CardContent>
               </Card>
+
+              {/* Employee Return Requests for this Site */}
+              {siteReturnRequests.length > 0 && (
+                <Card>
+                  <CardHeader className="border-b border-[#E7E2DA]">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <RotateCcw className="h-4 w-4 text-[#B85D32]" />
+                      Employee Return Requests ({siteReturnRequests.length})
+                    </CardTitle>
+                    <CardDescription>
+                      Verify or reject material return entries submitted by employees for {selectedSite}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    {reviewError && (
+                      <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{reviewError}</span>
+                      </div>
+                    )}
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-[#FAF8F5] uppercase text-slate-500 border-b border-[#E7E2DA]">
+                          <tr>
+                            <th className="px-4 py-2.5 font-semibold">Date/Time</th>
+                            <th className="px-4 py-2.5 font-semibold">Employee</th>
+                            <th className="px-4 py-2.5 font-semibold">Material</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">Return Amount</th>
+                            <th className="px-4 py-2.5 font-semibold">Notes</th>
+                            <th className="px-4 py-2.5 font-semibold">Status</th>
+                            {canTransact && (
+                              <th className="px-4 py-2.5 font-semibold text-right">Action</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E7E2DA]">
+                          {siteReturnRequests.map((req) => (
+                            <tr key={req.id} className="hover:bg-[#FAF8F5]/60">
+                              <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">
+                                {formatDateTimeInTz(req.created_at, timezone)}
+                              </td>
+                              <td className="px-4 py-2.5 font-medium text-slate-800">
+                                {employeeNameMap.get(req.employee_id) || 'Employee'}
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-700">
+                                {req.pipe_code_snapshot} · {req.pipe_name_snapshot}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                <p className="font-semibold text-slate-900">
+                                  {formatLengthFt(req.requested_length_ft, precision)}
+                                </p>
+                                <p className="text-slate-600">
+                                  {formatWeightG(req.requested_weight_g)}
+                                </p>
+                              </td>
+                              <td className="px-4 py-2.5 text-slate-600">
+                                {req.notes || '—'}
+                                {req.status === 'rejected' && req.rejection_reason && (
+                                  <p className="text-red-600 mt-0.5">
+                                    Reason: {req.rejection_reason}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-4 py-2.5">
+                                {req.status === 'verified' ? (
+                                  <Badge variant="success">
+                                    <CheckCircle2 className="h-3 w-3" /> Verified
+                                  </Badge>
+                                ) : req.status === 'rejected' ? (
+                                  <Badge variant="danger">
+                                    <XCircle className="h-3 w-3" /> Rejected
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="warning">
+                                    <Clock className="h-3 w-3" /> Pending
+                                  </Badge>
+                                )}
+                              </td>
+                              {canTransact && (
+                                <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                  {req.status === 'pending' ? (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={reviewingId === req.id}
+                                        onClick={() => handleVerifyRequest(req)}
+                                        className="h-7 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        Verify
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={reviewingId === req.id}
+                                        onClick={() => {
+                                          setRejectReason('');
+                                          setReviewError(null);
+                                          setRejectTarget(req);
+                                        }}
+                                        className="h-7 px-2.5 text-xs border-red-200 text-red-700 hover:bg-red-50"
+                                      >
+                                        <XCircle className="h-3.5 w-3.5" />
+                                        Reject
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
 
               {/* Site Issue & Return Entries Table */}
               <Card>
@@ -624,7 +994,7 @@ export function SitesClient({
                                 <p className="font-mono font-semibold text-xs text-slate-900">
                                   {formatLengthFt(row.issuedLengthFt, precision)}
                                 </p>
-                                <p className="font-mono text-[11px] text-slate-500">
+                                <p className="font-mono font-semibold text-xs text-slate-600">
                                   {formatWeightG(row.issuedWeightG)}
                                 </p>
                               </td>
@@ -634,7 +1004,7 @@ export function SitesClient({
                                     <p className="font-mono font-semibold text-xs text-emerald-700">
                                       {formatLengthFt(row.returnedLengthFt, precision)}
                                     </p>
-                                    <p className="font-mono text-[11px] text-slate-500">
+                                    <p className="font-mono font-semibold text-xs text-emerald-700/80">
                                       {formatWeightG(row.returnedWeightG)}
                                     </p>
                                   </div>
@@ -822,6 +1192,75 @@ export function SitesClient({
           </div>
         )}
       </AnimatePresence>
+      {/* Reject Return Request Modal */}
+      <AnimatePresence>
+        {rejectTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setRejectTarget(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.form
+              onSubmit={handleConfirmReject}
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <h2 className="text-lg font-bold text-slate-900">
+                  Reject Return Request
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                Rejecting return of{' '}
+                <strong>
+                  {formatLengthFt(rejectTarget.requested_length_ft, precision)} /{' '}
+                  {formatWeightG(rejectTarget.requested_weight_g)}
+                </strong>{' '}
+                for <strong>{rejectTarget.pipe_name_snapshot}</strong>.
+              </p>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  Reason (Optional)
+                </label>
+                <Input
+                  placeholder="e.g. Incorrect weight on scale"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setRejectTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="danger"
+                  disabled={reviewingId === rejectTarget.id}
+                >
+                  {reviewingId === rejectTarget.id ? 'Rejecting...' : 'Confirm Reject'}
+                </Button>
+              </div>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Delete Confirmation Modal */}
       <AnimatePresence>
         {deleteTarget && (

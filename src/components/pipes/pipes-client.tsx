@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Decimal from 'decimal.js';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus,
@@ -12,26 +13,34 @@ import {
   X,
   History,
   Check,
+  Trash2,
+  Package,
 } from 'lucide-react';
 import {
   activateCalibrationRevisionAction,
   createCalibrationRevisionAction,
+  createMaterialRollAction,
   createPipeSpecificationAction,
+  deleteMaterialRollAction,
+  getRollHistoryAction,
   updatePipeSpecificationAction,
+  type RollHistoryData,
 } from '@/lib/actions/pipes';
 import { calculateSampleGramsPerFoot } from '@/lib/calc/copper';
 import type {
+  MaterialRollWithBalance,
   PipeCalibrationRevision,
   PipeSpecification,
+  PipeWithActiveCalibration,
 } from '@/lib/supabase/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { formatDateTimeInTz } from '@/lib/utils/format';
+import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
 interface PipesClientProps {
-  initialPipes: PipeSpecification[];
+  initialPipes: PipeWithActiveCalibration[];
   initialRevisions: PipeCalibrationRevision[];
   timezone: string;
 }
@@ -41,7 +50,7 @@ export function PipesClient({
   initialRevisions,
   timezone,
 }: PipesClientProps) {
-  const [pipes, setPipes] = useState<PipeSpecification[]>(initialPipes);
+  const [pipes, setPipes] = useState<PipeWithActiveCalibration[]>(initialPipes);
   const [revisions, setRevisions] =
     useState<PipeCalibrationRevision[]>(initialRevisions);
   const [search, setSearch] = useState('');
@@ -49,9 +58,12 @@ export function PipesClient({
 
   // Pipe modal
   const [pipeModalOpen, setPipeModalOpen] = useState(false);
-  const [editingPipe, setEditingPipe] = useState<PipeSpecification | null>(null);
+  const [editingPipe, setEditingPipe] = useState<PipeWithActiveCalibration | null>(null);
   const [pipeCode, setPipeCode] = useState('');
   const [pipeName, setPipeName] = useState('');
+  const [packageName, setPackageName] = useState('');
+  const [initialWeightG, setInitialWeightG] = useState('');
+  const [initialLengthFt, setInitialLengthFt] = useState('');
   const [odMm, setOdMm] = useState('');
   const [wallMm, setWallMm] = useState('');
   const [materialType, setMaterialType] = useState('');
@@ -72,6 +84,24 @@ export function PipesClient({
   const [calSaving, setCalSaving] = useState(false);
   const [calError, setCalError] = useState<string | null>(null);
 
+  // Roll modal
+  const [rollPipe, setRollPipe] = useState<PipeWithActiveCalibration | null>(null);
+  const [rollName, setRollName] = useState('');
+  const [rollInitWeightG, setRollInitWeightG] = useState('');
+  const [rollInitLengthFt, setRollInitLengthFt] = useState('');
+  const [rollSaving, setRollSaving] = useState(false);
+  const [rollError, setRollError] = useState<string | null>(null);
+  const [deletingRollId, setDeletingRollId] = useState<string | null>(null);
+
+  // Roll history modal
+  const [historyTarget, setHistoryTarget] = useState<{
+    pipe: PipeWithActiveCalibration;
+    roll: MaterialRollWithBalance;
+  } | null>(null);
+  const [rollHistory, setRollHistory] = useState<RollHistoryData | null>(null);
+  const [rollHistoryLoading, setRollHistoryLoading] = useState(false);
+  const [rollHistoryError, setRollHistoryError] = useState<string | null>(null);
+
   const samplePreview = useMemo(() => {
     if (calMethod !== 'sample' || !sampleWeightG || !sampleLengthFt) return null;
     return calculateSampleGramsPerFoot(sampleWeightG, sampleLengthFt);
@@ -91,6 +121,9 @@ export function PipesClient({
     setEditingPipe(null);
     setPipeCode('');
     setPipeName('');
+    setPackageName('');
+    setInitialWeightG('');
+    setInitialLengthFt('');
     setOdMm('');
     setWallMm('');
     setMaterialType('');
@@ -101,10 +134,13 @@ export function PipesClient({
     setPipeModalOpen(true);
   }
 
-  function openEditPipe(pipe: PipeSpecification) {
+  function openEditPipe(pipe: PipeWithActiveCalibration) {
     setEditingPipe(pipe);
     setPipeCode(pipe.pipe_code);
     setPipeName(pipe.pipe_name);
+    setPackageName(pipe.package_name || '');
+    setInitialWeightG(pipe.initial_weight_g || '');
+    setInitialLengthFt(pipe.initial_length_ft || '');
     setOdMm(pipe.outside_diameter_mm || '');
     setWallMm(pipe.wall_thickness_mm || '');
     setMaterialType(pipe.material_type || '');
@@ -115,6 +151,48 @@ export function PipesClient({
     setPipeModalOpen(true);
   }
 
+  const editingPipeCalGPerFt = useMemo(() => {
+    if (!editingPipe) return null;
+    const active = revisions.find(
+      (r) => r.pipe_specification_id === editingPipe.id && r.is_active
+    );
+    return active ? active.grams_per_foot : null;
+  }, [editingPipe, revisions]);
+
+  function handleInitialWeightChange(val: string) {
+    setInitialWeightG(val);
+    if (!editingPipeCalGPerFt || !val.trim()) {
+      if (!val.trim()) setInitialLengthFt('');
+      return;
+    }
+    try {
+      const w = new Decimal(val.trim());
+      const cal = new Decimal(editingPipeCalGPerFt);
+      if (w.isFinite() && w.gte(0) && cal.gt(0)) {
+        setInitialLengthFt(w.div(cal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+      }
+    } catch {
+      // ignore partial input
+    }
+  }
+
+  function handleInitialLengthChange(val: string) {
+    setInitialLengthFt(val);
+    if (!editingPipeCalGPerFt || !val.trim()) {
+      if (!val.trim()) setInitialWeightG('');
+      return;
+    }
+    try {
+      const l = new Decimal(val.trim());
+      const cal = new Decimal(editingPipeCalGPerFt);
+      if (l.isFinite() && l.gte(0) && cal.gt(0)) {
+        setInitialWeightG(l.times(cal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+      }
+    } catch {
+      // ignore partial input
+    }
+  }
+
   async function handleSavePipe(e: React.FormEvent) {
     e.preventDefault();
     setPipeSaving(true);
@@ -123,6 +201,9 @@ export function PipesClient({
     const payload = {
       pipe_code: pipeCode,
       pipe_name: pipeName,
+      package_name: packageName,
+      initial_weight_g: initialWeightG,
+      initial_length_ft: initialLengthFt,
       outside_diameter_mm: odMm,
       wall_thickness_mm: wallMm,
       material_type: materialType,
@@ -142,10 +223,12 @@ export function PipesClient({
     }
 
     if (editingPipe) {
-      setPipes((prev) => prev.map((p) => (p.id === editingPipe.id ? res.data : p)));
+      setPipes((prev) =>
+        prev.map((p) => (p.id === editingPipe.id ? { ...p, ...res.data } : p))
+      );
       setToast(`Updated ${res.data.pipe_name}`);
     } else {
-      setPipes((prev) => [...prev, res.data]);
+      setPipes((prev) => [...prev, { ...res.data, active_calibration: null }]);
       setToast(`Added ${res.data.pipe_name}. Now add a verified calibration revision.`);
     }
     setPipeModalOpen(false);
@@ -216,6 +299,180 @@ export function PipesClient({
     setToast(`Activated calibration Rev #${rev.revision_number}`);
   }
 
+  function openRollModal(pipe: PipeWithActiveCalibration) {
+    setRollPipe(pipe);
+    setRollName('');
+    setRollInitWeightG('');
+    setRollInitLengthFt('');
+    setRollError(null);
+  }
+
+  const rollPipeCalGPerFt = useMemo(() => {
+    if (!rollPipe) return null;
+    const active = revisions.find(
+      (r) => r.pipe_specification_id === rollPipe.id && r.is_active
+    );
+    return active ? active.grams_per_foot : null;
+  }, [rollPipe, revisions]);
+
+  function handleRollWeightChange(val: string) {
+    setRollInitWeightG(val);
+    if (!rollPipeCalGPerFt || !val.trim()) {
+      if (!val.trim()) setRollInitLengthFt('');
+      return;
+    }
+    try {
+      const w = new Decimal(val.trim());
+      const cal = new Decimal(rollPipeCalGPerFt);
+      if (w.isFinite() && w.gt(0) && cal.gt(0)) {
+        setRollInitLengthFt(w.div(cal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleRollLengthChange(val: string) {
+    setRollInitLengthFt(val);
+    if (!rollPipeCalGPerFt || !val.trim()) {
+      if (!val.trim()) setRollInitWeightG('');
+      return;
+    }
+    try {
+      const l = new Decimal(val.trim());
+      const cal = new Decimal(rollPipeCalGPerFt);
+      if (l.isFinite() && l.gt(0) && cal.gt(0)) {
+        setRollInitWeightG(l.times(cal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleSaveRoll(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rollPipe) return;
+    setRollSaving(true);
+    setRollError(null);
+
+    const res = await createMaterialRollAction({
+      pipe_specification_id: rollPipe.id,
+      roll_name: rollName,
+      initial_weight_g: rollInitWeightG,
+      initial_length_ft: rollInitLengthFt,
+    });
+
+    setRollSaving(false);
+    if (!res.ok) {
+      setRollError(res.error);
+      return;
+    }
+
+    const newRoll = {
+      ...res.data,
+      used_weight_g: '0.0000',
+      used_length_ft: '0.0000',
+      remaining_weight_g: res.data.initial_weight_g,
+      remaining_length_ft: res.data.initial_length_ft,
+    };
+
+    setPipes((prev) =>
+      prev.map((p) =>
+        p.id === rollPipe.id
+          ? { ...p, rolls: [...(p.rolls || []), newRoll] }
+          : p
+      )
+    );
+    setToast(`Added roll "${res.data.roll_name}" to ${rollPipe.pipe_code}`);
+    setRollPipe(null);
+  }
+
+  async function handleDeleteRoll(pipeId: string, rollId: string, name: string) {
+    setDeletingRollId(rollId);
+    const res = await deleteMaterialRollAction(rollId);
+    setDeletingRollId(null);
+    if (!res.ok) {
+      setToast(res.error);
+      return;
+    }
+    setPipes((prev) =>
+      prev.map((p) =>
+        p.id === pipeId
+          ? { ...p, rolls: (p.rolls || []).filter((r) => r.id !== rollId) }
+          : p
+      )
+    );
+    setToast(`Deleted roll "${name}"`);
+  }
+
+  async function openRollHistory(
+    pipe: PipeWithActiveCalibration,
+    roll: MaterialRollWithBalance
+  ) {
+    setHistoryTarget({ pipe, roll });
+    setRollHistory(null);
+    setRollHistoryError(null);
+    setRollHistoryLoading(true);
+
+    const res = await getRollHistoryAction(roll.id);
+    setRollHistoryLoading(false);
+
+    if (!res.ok) {
+      setRollHistoryError(res.error);
+      return;
+    }
+
+    setRollHistory(res.data);
+  }
+
+  const rollHistoryEntries = useMemo(() => {
+    if (!rollHistory) return [];
+
+    const issueById = new Map(rollHistory.issues.map((i) => [i.id, i]));
+
+    const entries = [
+      ...rollHistory.issues.map((issue) => ({
+        id: `issue-${issue.id}`,
+        kind: 'issue' as const,
+        created_at: issue.created_at,
+        transaction_number: issue.transaction_number,
+        employee_name: issue.employee_name_snapshot,
+        site_name: issue.site_name,
+        job_reference: issue.job_reference,
+        length_ft: issue.calculated_length_ft,
+        weight_g: issue.net_weight_g,
+        status: issue.status,
+        notes: issue.notes,
+        reversal_reason: issue.reversal_reason,
+      })),
+      ...rollHistory.returns.map((ret) => {
+        const parentIssue = issueById.get(ret.issue_transaction_id);
+        return {
+          id: `return-${ret.id}`,
+          kind: 'return' as const,
+          created_at: ret.created_at,
+          transaction_number: ret.transaction_number,
+          employee_name: parentIssue?.employee_name_snapshot || '—',
+          site_name: parentIssue?.site_name || null,
+          job_reference: parentIssue?.transaction_number
+            ? `Ref: ${parentIssue.transaction_number}`
+            : null,
+          length_ft: ret.returned_length_ft,
+          weight_g: ret.returned_weight_g,
+          status: ret.status,
+          notes: ret.notes,
+          reversal_reason: ret.reversal_reason,
+        };
+      }),
+    ];
+
+    entries.sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+    );
+    return entries;
+  }, [rollHistory]);
+
   return (
     <div className="space-y-5">
       {toast && (
@@ -264,11 +521,14 @@ export function PipesClient({
               <Card key={pipe.id}>
                 <CardHeader className="border-b border-[#E7E2DA] flex flex-row flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-slate-900 text-white">
                         {pipe.pipe_code}
                       </span>
                       <CardTitle>{pipe.pipe_name}</CardTitle>
+                      {pipe.package_name && (
+                        <Badge variant="default">Pkg: {pipe.package_name}</Badge>
+                      )}
                       <Badge variant={pipe.status === 'active' ? 'success' : 'default'}>
                         {pipe.status}
                       </Badge>
@@ -279,9 +539,43 @@ export function PipesClient({
                       {pipe.wall_thickness_mm ? ` · Wall: ${pipe.wall_thickness_mm} mm` : ''}
                       {pipe.material_grade ? ` · Grade: ${pipe.material_grade}` : ''}
                     </p>
+                    {(pipe.initial_weight_g || pipe.initial_length_ft) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs font-mono">
+                        <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-700">
+                          Initial:{' '}
+                          <strong>
+                            {pipe.initial_length_ft ? formatLengthFt(pipe.initial_length_ft, 2) : '—'}
+                          </strong>
+                          {' / '}
+                          <strong>
+                            {pipe.initial_weight_g ? formatWeightG(pipe.initial_weight_g) : '—'}
+                          </strong>
+                        </span>
+                        <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-amber-800">
+                          Used:{' '}
+                          <strong>{formatLengthFt(pipe.used_length_ft || '0', 2)}</strong>
+                          {' / '}
+                          <strong>{formatWeightG(pipe.used_weight_g || '0')}</strong>
+                        </span>
+                        <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-emerald-800">
+                          Remaining:{' '}
+                          <strong>
+                            {pipe.remaining_length_ft != null
+                              ? formatLengthFt(pipe.remaining_length_ft, 2)
+                              : '—'}
+                          </strong>
+                          {' / '}
+                          <strong>
+                            {pipe.remaining_weight_g != null
+                              ? formatWeightG(pipe.remaining_weight_g)
+                              : '—'}
+                          </strong>
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {activeRev ? (
                       <Badge variant="copper" className="text-xs py-1 px-3">
                         Active: {Number(activeRev.grams_per_foot).toFixed(4)} g/ft (Rev #{activeRev.revision_number})
@@ -292,6 +586,10 @@ export function PipesClient({
                     <Button variant="outline" size="sm" onClick={() => openEditPipe(pipe)}>
                       <Edit3 className="h-3.5 w-3.5" />
                       Edit
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => openRollModal(pipe)}>
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Roll
                     </Button>
                     <Button variant="primary" size="sm" onClick={() => openCalModal(pipe)}>
                       <Scale className="h-3.5 w-3.5" />
@@ -361,6 +659,112 @@ export function PipesClient({
                       </table>
                     </div>
                   )}
+
+                  {/* Rolls (Roll-wise Stock) */}
+                  <div className="border-t border-[#E7E2DA]">
+                    <div className="flex items-center justify-between px-4 py-2.5 bg-[#FAF8F5]/70">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                        <Package className="h-3.5 w-3.5 text-[#B85D32]" />
+                        Rolls ({(pipe.rolls || []).length})
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => openRollModal(pipe)}
+                        className="h-7 px-2 text-xs text-[#9F4D27] hover:bg-[#FDF3ED]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Roll
+                      </Button>
+                    </div>
+                    {(pipe.rolls || []).length === 0 ? (
+                      <div className="px-4 py-3 text-xs text-slate-500">
+                        No rolls added yet. Click &ldquo;Add Roll&rdquo; to track roll-wise initial and remaining material.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-[#FAF8F5] text-slate-500 uppercase border-y border-[#E7E2DA]">
+                            <tr>
+                              <th className="px-4 py-2 font-semibold">Roll Name</th>
+                              <th className="px-4 py-2 font-semibold text-right">Initial</th>
+                              <th className="px-4 py-2 font-semibold text-right">Used</th>
+                              <th className="px-4 py-2 font-semibold text-right">Remaining</th>
+                              <th className="px-4 py-2 font-semibold text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E7E2DA]">
+                            {(pipe.rolls || []).map((roll) => (
+                              <tr key={roll.id} className="hover:bg-[#FAF8F5]/60">
+                                <td className="px-4 py-2.5 font-semibold text-slate-900">
+                                  {roll.roll_name}
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  <p className="font-semibold text-slate-900">
+                                    {roll.initial_length_ft
+                                      ? formatLengthFt(roll.initial_length_ft, 2)
+                                      : '—'}
+                                  </p>
+                                  <p className="text-[11px] text-slate-600">
+                                    {roll.initial_weight_g
+                                      ? formatWeightG(roll.initial_weight_g)
+                                      : '—'}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  <p className="font-semibold text-amber-800">
+                                    {formatLengthFt(roll.used_length_ft, 2)}
+                                  </p>
+                                  <p className="text-[11px] text-amber-700/80">
+                                    {formatWeightG(roll.used_weight_g)}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+                                  <p className="font-bold text-emerald-700">
+                                    {roll.remaining_length_ft != null
+                                      ? formatLengthFt(roll.remaining_length_ft, 2)
+                                      : '—'}
+                                  </p>
+                                  <p className="text-[11px] font-semibold text-emerald-700/80">
+                                    {roll.remaining_weight_g != null
+                                      ? formatWeightG(roll.remaining_weight_g)
+                                      : '—'}
+                                  </p>
+                                </td>
+                                <td className="px-4 py-2.5 text-right">
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      title={`View history for ${roll.roll_name}`}
+                                      aria-label={`View history for ${roll.roll_name}`}
+                                      onClick={() => openRollHistory(pipe, roll)}
+                                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:text-[#9F4D27] hover:bg-[#FDF3ED] transition-colors cursor-pointer"
+                                    >
+                                      <History className="h-3.5 w-3.5" />
+                                      History
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title={`Delete roll ${roll.roll_name}`}
+                                      aria-label={`Delete roll ${roll.roll_name}`}
+                                      disabled={deletingRollId === roll.id}
+                                      onClick={() =>
+                                        handleDeleteRoll(pipe.id, roll.id, roll.roll_name)
+                                      }
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-40"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
                 </CardContent>
               </Card>
             );
@@ -437,6 +841,40 @@ export function PipesClient({
                       placeholder="e.g. Copper Pipe, Insulation, PVC"
                       value={materialType}
                       onChange={(e) => setMaterialType(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Package Name</label>
+                    <Input
+                      placeholder="e.g. Roll A / Box 1"
+                      value={packageName}
+                      onChange={(e) => setPackageName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Initial Weight (g)</label>
+                    <Input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="e.g. 5000"
+                      value={initialWeightG}
+                      onChange={(e) => handleInitialWeightChange(e.target.value)}
+                      className="font-mono"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Initial Length (ft)</label>
+                    <Input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="e.g. 50"
+                      value={initialLengthFt}
+                      onChange={(e) => handleInitialLengthChange(e.target.value)}
+                      className="font-mono"
                     />
                   </div>
                 </div>
@@ -649,6 +1087,271 @@ export function PipesClient({
                   </Button>
                 </div>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Add Roll Modal */}
+      <AnimatePresence>
+        {rollPipe && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setRollPipe(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <div>
+                  <h2 className="text-lg font-bold">Add Roll</h2>
+                  <p className="text-xs text-slate-500">
+                    {rollPipe.pipe_code} — {rollPipe.pipe_name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRollPipe(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveRoll} className="mt-4 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold">Roll Name *</label>
+                  <Input
+                    required
+                    placeholder="e.g. Roll #1, Bundle A"
+                    value={rollName}
+                    onChange={(e) => setRollName(e.target.value)}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Initial Weight (g)</label>
+                    <Input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="e.g. 5000"
+                      value={rollInitWeightG}
+                      onChange={(e) => handleRollWeightChange(e.target.value)}
+                      className="font-mono font-semibold"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Initial Length (ft)</label>
+                    <Input
+                      type="number"
+                      step="any"
+                      min="0"
+                      placeholder="e.g. 50"
+                      value={rollInitLengthFt}
+                      onChange={(e) => handleRollLengthChange(e.target.value)}
+                      className="font-mono font-semibold"
+                    />
+                  </div>
+                </div>
+
+                {rollPipeCalGPerFt && (
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    Auto-converts using active calibration ({Number(rollPipeCalGPerFt).toFixed(2)} g/ft)
+                  </p>
+                )}
+
+                {rollError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{rollError}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="secondary" onClick={() => setRollPipe(null)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={rollSaving}>
+                    {rollSaving ? 'Adding...' : 'Save Roll'}
+                  </Button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Roll History Modal */}
+      <AnimatePresence>
+        {historyTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setHistoryTarget(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl border border-[#E7E2DA] bg-white shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-[#E7E2DA] p-6 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-[#B85D32]" />
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Roll History — {historyTarget.roll.roll_name}
+                    </h2>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {historyTarget.pipe.pipe_code} — {historyTarget.pipe.pipe_name}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-mono">
+                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-700">
+                      Initial:{' '}
+                      <strong>
+                        {historyTarget.roll.initial_length_ft
+                          ? formatLengthFt(historyTarget.roll.initial_length_ft, 2)
+                          : '—'}
+                      </strong>
+                      {' / '}
+                      <strong>
+                        {historyTarget.roll.initial_weight_g
+                          ? formatWeightG(historyTarget.roll.initial_weight_g)
+                          : '—'}
+                      </strong>
+                    </span>
+                    <span className="rounded-lg bg-amber-50 px-2.5 py-1 text-amber-800">
+                      Used:{' '}
+                      <strong>{formatLengthFt(historyTarget.roll.used_length_ft, 2)}</strong>
+                      {' / '}
+                      <strong>{formatWeightG(historyTarget.roll.used_weight_g)}</strong>
+                    </span>
+                    <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-800">
+                      Remaining:{' '}
+                      <strong>
+                        {historyTarget.roll.remaining_length_ft != null
+                          ? formatLengthFt(historyTarget.roll.remaining_length_ft, 2)
+                          : '—'}
+                      </strong>
+                      {' / '}
+                      <strong>
+                        {historyTarget.roll.remaining_weight_g != null
+                          ? formatWeightG(historyTarget.roll.remaining_weight_g)
+                          : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHistoryTarget(null)}
+                  className="rounded-lg p-1.5 hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-6">
+                {rollHistoryLoading ? (
+                  <div className="py-10 text-center text-sm text-slate-500">
+                    Loading roll transaction history...
+                  </div>
+                ) : rollHistoryError ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{rollHistoryError}</span>
+                  </div>
+                ) : rollHistoryEntries.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-slate-500">
+                    No issue or return transactions recorded for this roll yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-[#E7E2DA]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-[#E7E2DA] bg-[#FAF8F5] text-slate-500 uppercase">
+                        <tr>
+                          <th className="px-3.5 py-2.5 font-semibold">Date &amp; Time</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Type</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Employee</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Site / Ref</th>
+                          <th className="px-3.5 py-2.5 font-semibold text-right">Length / Weight</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E7E2DA]">
+                        {rollHistoryEntries.map((entry) => (
+                          <tr
+                            key={entry.id}
+                            className={
+                              entry.status === 'reversed'
+                                ? 'bg-slate-50/70 opacity-65'
+                                : 'hover:bg-[#FAF8F5]/60'
+                            }
+                          >
+                            <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
+                              {formatDateTimeInTz(entry.created_at, timezone)}
+                            </td>
+                            <td className="px-3.5 py-2.5 whitespace-nowrap">
+                              {entry.status === 'reversed' ? (
+                                <Badge variant="default">
+                                  {entry.kind === 'issue' ? 'Issued (Reversed)' : 'Returned (Reversed)'}
+                                </Badge>
+                              ) : entry.kind === 'issue' ? (
+                                <Badge variant="copper">Issued</Badge>
+                              ) : (
+                                <Badge variant="success">Returned</Badge>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-medium text-slate-900">
+                              {entry.employee_name}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-slate-600">
+                              <p>{entry.site_name || '—'}</p>
+                              {entry.job_reference && (
+                                <p className="text-[11px] text-slate-400">{entry.job_reference}</p>
+                              )}
+                              {entry.notes && (
+                                <p className="text-[11px] italic text-slate-400">{entry.notes}</p>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-mono whitespace-nowrap">
+                              <p
+                                className={`font-semibold ${
+                                  entry.kind === 'return' ? 'text-emerald-700' : 'text-slate-900'
+                                }`}
+                              >
+                                {entry.kind === 'return' ? '+' : '-'}
+                                {formatLengthFt(entry.length_ft, 2)}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                {formatWeightG(entry.weight_g)}
+                              </p>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end border-t border-[#E7E2DA] px-6 py-3">
+                <Button type="button" variant="secondary" onClick={() => setHistoryTarget(null)}>
+                  Close
+                </Button>
+              </div>
             </motion.div>
           </div>
         )}

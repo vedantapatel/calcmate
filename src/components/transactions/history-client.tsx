@@ -42,6 +42,7 @@ export function HistoryClient({
     [initialReturns, deletedIds]
   );
   const [search, setSearch] = useState('');
+  const [employeeFilter, setEmployeeFilter] = useState<string>('all');
   const [materialTypeFilter, setMaterialTypeFilter] = useState<string>('all');
   const [materialFilter, setMaterialFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'returned' | 'reversed'>('all');
@@ -58,6 +59,18 @@ export function HistoryClient({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const employeeOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const i of issues) {
+      if (!map.has(i.employee_id)) {
+        map.set(i.employee_id, i.employee_name_snapshot);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [issues]);
 
   const materialTypeOptions = useMemo(() => {
     const set = new Set<string>();
@@ -137,6 +150,7 @@ export function HistoryClient({
 
     const q = search.trim().toLowerCase();
     return unified.filter((r) => {
+      if (employeeFilter !== 'all' && r.employeeId !== employeeFilter) return false;
       if (materialTypeFilter !== 'all' && r.materialType !== materialTypeFilter) return false;
       if (materialFilter !== 'all' && r.pipeId !== materialFilter) return false;
       if (statusFilter !== 'all' && r.entryStatus !== statusFilter) return false;
@@ -152,7 +166,7 @@ export function HistoryClient({
         r.jobRef.toLowerCase().includes(q)
       );
     });
-  }, [issues, returnsByIssue, materialTypes, materialTypeFilter, materialFilter, statusFilter, fromDate, toDate, search]);
+  }, [issues, returnsByIssue, materialTypes, employeeFilter, materialTypeFilter, materialFilter, statusFilter, fromDate, toDate, search]);
 
   const summary = useMemo(() => {
     let totalIssuedG = 0;
@@ -288,7 +302,7 @@ export function HistoryClient({
             <p className="font-mono text-sm font-bold text-slate-900 mt-0.5">
               {formatLengthFt(summary.totalIssuedFt, precision)}
             </p>
-            <p className="font-mono text-[11px] text-slate-500">
+            <p className="font-mono text-xs font-semibold text-slate-700">
               {formatWeightG(summary.totalIssuedG)}
             </p>
           </CardContent>
@@ -301,7 +315,7 @@ export function HistoryClient({
             <p className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
               {formatLengthFt(summary.totalReturnedFt, precision)}
             </p>
-            <p className="font-mono text-[11px] text-slate-500">
+            <p className="font-mono text-xs font-semibold text-emerald-700/80">
               {formatWeightG(summary.totalReturnedG)}
             </p>
           </CardContent>
@@ -324,6 +338,22 @@ export function HistoryClient({
                   className="h-9 pl-8 text-xs"
                 />
               </div>
+              <Select
+                value={employeeFilter}
+                onChange={(e) => {
+                  setEmployeeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-44 text-xs"
+                aria-label="Filter by employee"
+              >
+                <option value="all">All Employees</option>
+                {employeeOptions.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name}
+                  </option>
+                ))}
+              </Select>
               <Select
                 value={materialTypeFilter}
                 onChange={(e) => {
@@ -444,7 +474,7 @@ export function HistoryClient({
                         <p className="font-mono font-semibold text-xs text-slate-900">
                           {formatLengthFt(row.issuedLengthFt, precision)}
                         </p>
-                        <p className="font-mono text-[11px] text-slate-500">
+                        <p className="font-mono font-semibold text-xs text-slate-600">
                           {formatWeightG(row.issuedWeightG)}
                         </p>
                       </td>
@@ -454,7 +484,7 @@ export function HistoryClient({
                             <p className="font-mono font-semibold text-xs text-emerald-700">
                               {formatLengthFt(row.returnedLengthFt, precision)}
                             </p>
-                            <p className="font-mono text-[11px] text-slate-500">
+                            <p className="font-mono font-semibold text-xs text-emerald-700/80">
                               {formatWeightG(row.returnedWeightG)}
                             </p>
                           </div>

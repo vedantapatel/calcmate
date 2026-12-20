@@ -4,8 +4,16 @@ import { revalidatePath } from 'next/cache';
 import { assertServerRole } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { calculateCopperLength, toGrams } from '@/lib/calc/copper';
-import { issueTransactionSchema, returnTransactionSchema } from '@/lib/validations/schemas';
-import type { IssueTransaction, ReturnTransaction } from '@/lib/supabase/types';
+import {
+  employeeReturnRequestSchema,
+  issueTransactionSchema,
+  returnTransactionSchema,
+} from '@/lib/validations/schemas';
+import type {
+  EmployeeReturnRequest,
+  IssueTransaction,
+  ReturnTransaction,
+} from '@/lib/supabase/types';
 import type { ActionResult } from './employees';
 import Decimal from 'decimal.js';
 
@@ -51,6 +59,82 @@ export async function createIssueTransactionAction(
       return { ok: false, error: calcResult.error };
     }
 
+    let resolvedRoll: { id: string; roll_name: string } | null = null;
+    if (input.roll_id) {
+      const [{ data: roll }, { data: rollIssues }, { data: settingsRow }] =
+        await Promise.all([
+          supabase
+            .from('material_rolls')
+            .select('id, roll_name, initial_weight_g, initial_length_ft')
+            .eq('id', input.roll_id)
+            .single<{
+              id: string;
+              roll_name: string;
+              initial_weight_g: string | null;
+              initial_length_ft: string | null;
+            }>(),
+          supabase
+            .from('issue_transactions')
+            .select('id, net_weight_g, calculated_length_ft')
+            .eq('roll_id', input.roll_id)
+            .eq('status', 'posted'),
+          supabase
+            .from('app_settings')
+            .select('restock_returns_to_roll')
+            .limit(1)
+            .maybeSingle<{ restock_returns_to_roll?: boolean }>(),
+        ]);
+
+      if (!roll) {
+        return { ok: false, error: 'Selected roll was not found.' };
+      }
+      resolvedRoll = { id: roll.id, roll_name: roll.roll_name };
+
+      let usedW = new Decimal(0);
+      let usedL = new Decimal(0);
+      const issueIds: string[] = [];
+      for (const iss of rollIssues || []) {
+        issueIds.push(iss.id);
+        usedW = usedW.plus(iss.net_weight_g);
+        usedL = usedL.plus(iss.calculated_length_ft);
+      }
+
+      const restockReturns = settingsRow?.restock_returns_to_roll ?? true;
+      if (restockReturns && issueIds.length > 0) {
+        const { data: rollReturns } = await supabase
+          .from('return_transactions')
+          .select('returned_weight_g, returned_length_ft')
+          .in('issue_transaction_id', issueIds)
+          .eq('status', 'posted');
+
+        for (const ret of rollReturns || []) {
+          usedW = Decimal.max(0, usedW.minus(ret.returned_weight_g));
+          usedL = Decimal.max(0, usedL.minus(ret.returned_length_ft));
+        }
+      }
+
+      if (roll.initial_weight_g !== null && roll.initial_weight_g !== undefined) {
+        const remW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
+        if (new Decimal(calcResult.data.netWeightG).gt(remW)) {
+          return {
+            ok: false,
+            error: `Issue weight (${calcResult.data.netWeightG} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
+          };
+        }
+      } else if (
+        roll.initial_length_ft !== null &&
+        roll.initial_length_ft !== undefined
+      ) {
+        const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
+        if (new Decimal(calcResult.data.calculatedLengthFt).gt(remL)) {
+          return {
+            ok: false,
+            error: `Issue length (${calcResult.data.calculatedLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
+          };
+        }
+      }
+    }
+
     const { data, error } = await supabase.rpc('create_issue_transaction', {
       p_employee_id: input.employee_id,
       p_pipe_specification_id: input.pipe_specification_id,
@@ -78,7 +162,26 @@ export async function createIssueTransactionAction(
       return { ok: false, error: error.message };
     }
 
+    let finalTx = data as IssueTransaction;
+
+    if (resolvedRoll) {
+      const { data: updatedTx } = await supabase
+        .from('issue_transactions')
+        .update({
+          roll_id: resolvedRoll.id,
+          roll_name_snapshot: resolvedRoll.roll_name,
+        })
+        .eq('id', finalTx.id)
+        .select()
+        .single<IssueTransaction>();
+
+      if (updatedTx) {
+        finalTx = updatedTx;
+      }
+    }
+
     revalidatePath('/');
+    revalidatePath('/pipes');
     revalidatePath('/sites');
     revalidatePath('/transactions');
     revalidatePath('/issues');
@@ -88,7 +191,7 @@ export async function createIssueTransactionAction(
     revalidatePath(`/employees/${input.employee_id}`);
     revalidatePath('/reports');
 
-    return { ok: true, data: data as IssueTransaction };
+    return { ok: true, data: finalTx };
   } catch (err) {
     return {
       ok: false,
@@ -226,6 +329,233 @@ export async function deleteIssueEntryAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to delete entry',
+    };
+  }
+}
+
+export async function createEmployeeReturnRequestAction(
+  raw: unknown
+): Promise<ActionResult<EmployeeReturnRequest>> {
+  try {
+    const ctx = await assertServerRole(['employee', 'admin', 'operator']);
+    const parsed = employeeReturnRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid return request',
+      };
+    }
+
+    const input = parsed.data;
+    let requestedG: Decimal;
+    try {
+      const dec = new Decimal(input.returned_weight);
+      if (!dec.isFinite() || dec.lte(0)) {
+        return { ok: false, error: 'Return weight must be greater than zero.' };
+      }
+      requestedG = toGrams(dec, input.original_input_unit);
+    } catch {
+      return { ok: false, error: 'Invalid numeric weight.' };
+    }
+
+    const supabase = await createClient();
+
+    // Fetch the issue transaction
+    const { data: issue } = await supabase
+      .from('issue_transactions')
+      .select('*')
+      .eq('id', input.issue_transaction_id)
+      .eq('status', 'posted')
+      .single<IssueTransaction>();
+
+    if (!issue) {
+      return { ok: false, error: 'Issued material entry not found.' };
+    }
+
+    // If employee role, strictly enforce that this issue belongs to THIS employee
+    if (ctx.profile.role === 'employee') {
+      const { data: emp } = await supabase
+        .from('employees')
+        .select('id')
+        .eq('user_id', ctx.userId)
+        .single<{ id: string }>();
+
+      if (!emp || emp.id !== issue.employee_id) {
+        return {
+          ok: false,
+          error: 'You can only return material that was issued to you.',
+        };
+      }
+    }
+
+    // Compute already returned (posted) + already pending requests for this issue
+    const [{ data: postedReturns }, { data: pendingReqs }] = await Promise.all([
+      supabase
+        .from('return_transactions')
+        .select('returned_weight_g')
+        .eq('issue_transaction_id', issue.id)
+        .eq('status', 'posted'),
+      supabase
+        .from('employee_return_requests')
+        .select('requested_weight_g')
+        .eq('issue_transaction_id', issue.id)
+        .eq('status', 'pending'),
+    ]);
+
+    let alreadyReturnedG = new Decimal(0);
+    for (const r of postedReturns || []) {
+      alreadyReturnedG = alreadyReturnedG.plus(r.returned_weight_g);
+    }
+
+    let pendingRequestedG = new Decimal(0);
+    for (const p of pendingReqs || []) {
+      pendingRequestedG = pendingRequestedG.plus(p.requested_weight_g);
+    }
+
+    const remainingAvailableG = Decimal.max(
+      0,
+      new Decimal(issue.net_weight_g).minus(alreadyReturnedG).minus(pendingRequestedG)
+    );
+
+    if (requestedG.gt(remainingAvailableG)) {
+      return {
+        ok: false,
+        error: `Requested return (${requestedG.toFixed(2)} g) exceeds your available remaining balance (${remainingAvailableG.toFixed(2)} g).`,
+      };
+    }
+
+    const cal = new Decimal(issue.grams_per_foot_snapshot);
+    const requestedLenFt = requestedG.div(cal);
+
+    const { data, error } = await supabase
+      .from('employee_return_requests')
+      .insert({
+        organization_id: ctx.profile.organization_id,
+        employee_id: issue.employee_id,
+        issue_transaction_id: issue.id,
+        site_name: issue.site_name || 'Unknown Site',
+        pipe_specification_id: issue.pipe_specification_id,
+        pipe_code_snapshot: issue.pipe_code_snapshot,
+        pipe_name_snapshot: issue.pipe_name_snapshot,
+        grams_per_foot_snapshot: issue.grams_per_foot_snapshot,
+        original_input_unit: input.original_input_unit,
+        requested_weight_g: requestedG.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+        requested_length_ft: requestedLenFt.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+        notes: input.notes || null,
+        status: 'pending',
+        created_by: ctx.userId,
+      })
+      .select()
+      .single<EmployeeReturnRequest>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/my-history');
+    revalidatePath('/sites');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to submit return request',
+    };
+  }
+}
+
+export async function reviewEmployeeReturnRequestAction(
+  requestId: string,
+  decision: 'verified' | 'rejected',
+  rejectionReason?: string
+): Promise<ActionResult<EmployeeReturnRequest>> {
+  try {
+    const ctx = await assertServerRole(['admin', 'operator']);
+    const supabase = await createClient();
+
+    const { data: req } = await supabase
+      .from('employee_return_requests')
+      .select('*')
+      .eq('id', requestId)
+      .single<EmployeeReturnRequest>();
+
+    if (!req) {
+      return { ok: false, error: 'Return request not found.' };
+    }
+    if (req.status !== 'pending') {
+      return { ok: false, error: `This request has already been ${req.status}.` };
+    }
+
+    if (decision === 'rejected') {
+      const { data: updated, error } = await supabase
+        .from('employee_return_requests')
+        .update({
+          status: 'rejected',
+          rejection_reason: rejectionReason?.trim() || 'Rejected by admin',
+          reviewed_by: ctx.userId,
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq('id', requestId)
+        .select()
+        .single<EmployeeReturnRequest>();
+
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+
+      revalidatePath('/sites');
+      revalidatePath('/my-history');
+      return { ok: true, data: updated };
+    }
+
+    // Verified: post official return_transaction via RPC
+    const { data: retData, error: rpcError } = await supabase.rpc(
+      'create_return_transaction',
+      {
+        p_issue_transaction_id: req.issue_transaction_id,
+        p_original_input_unit: req.original_input_unit,
+        p_returned_weight_g: Number(req.requested_weight_g),
+        p_notes: req.notes
+          ? `${req.notes} (Verified employee return)`
+          : 'Verified employee return',
+        p_idempotency_key: crypto.randomUUID(),
+      }
+    );
+
+    if (rpcError) {
+      return { ok: false, error: rpcError.message };
+    }
+
+    const retTx = retData as ReturnTransaction;
+
+    const { data: updated, error: updateErr } = await supabase
+      .from('employee_return_requests')
+      .update({
+        status: 'verified',
+        return_transaction_id: retTx.id,
+        reviewed_by: ctx.userId,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', requestId)
+      .select()
+      .single<EmployeeReturnRequest>();
+
+    if (updateErr) {
+      return { ok: false, error: updateErr.message };
+    }
+
+    revalidatePath('/');
+    revalidatePath('/sites');
+    revalidatePath('/my-history');
+    revalidatePath('/transactions');
+    revalidatePath('/pipes');
+    revalidatePath('/reports');
+    revalidatePath('/employees');
+    revalidatePath(`/employees/${req.employee_id}`);
+    return { ok: true, data: updated };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to review return request',
     };
   }
 }

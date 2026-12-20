@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Decimal from 'decimal.js';
 import { motion } from 'framer-motion';
 import { RotateCcw, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 import { calculateReturnFromIssue, type WeightUnit } from '@/lib/calc/copper';
@@ -38,6 +39,7 @@ export function ReturnClient({
   const [issueId, setIssueId] = useState('');
   const [unit, setUnit] = useState<WeightUnit>('g');
   const [returnedWeight, setReturnedWeight] = useState('');
+  const [returnedLengthFt, setReturnedLengthFt] = useState('');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
@@ -68,6 +70,51 @@ export function ReturnClient({
     () => openIssues.find((i) => i.id === issueId) || null,
     [openIssues, issueId]
   );
+
+  function handleReturnWeightChange(val: string) {
+    setReturnedWeight(val);
+    if (!selectedIssue || !val.trim()) {
+      if (!val.trim()) setReturnedLengthFt('');
+      return;
+    }
+    try {
+      const wRaw = new Decimal(val.trim());
+      const cal = new Decimal(selectedIssue.grams_per_foot_snapshot);
+      if (wRaw.isFinite() && wRaw.gt(0) && cal.gt(0)) {
+        const wG = unit === 'kg' ? wRaw.times(1000) : wRaw;
+        setReturnedLengthFt(wG.div(cal).toDecimalPlaces(precision, Decimal.ROUND_HALF_UP).toString());
+      } else {
+        setReturnedLengthFt('');
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleReturnLengthChange(val: string) {
+    setReturnedLengthFt(val);
+    if (!selectedIssue || !val.trim()) {
+      if (!val.trim()) setReturnedWeight('');
+      return;
+    }
+    try {
+      const len = new Decimal(val.trim());
+      const cal = new Decimal(selectedIssue.grams_per_foot_snapshot);
+      if (len.isFinite() && len.gt(0) && cal.gt(0)) {
+        const wG = len.times(cal);
+        const wInUnit = unit === 'kg' ? wG.div(1000) : wG;
+        setReturnedWeight(
+          wInUnit
+            .toDecimalPlaces(unit === 'kg' ? Math.max(precision, 3) : precision, Decimal.ROUND_HALF_UP)
+            .toString()
+        );
+      } else {
+        setReturnedWeight('');
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   const preview = useMemo(() => {
     if (!selectedIssue || !returnedWeight.trim()) return null;
@@ -121,6 +168,7 @@ export function ReturnClient({
     }
     setIssueId('');
     setReturnedWeight('');
+    setReturnedLengthFt('');
     setNotes('');
     setError(null);
     setIdempotencyKey(crypto.randomUUID());
@@ -253,6 +301,7 @@ export function ReturnClient({
                 <option key={iss.id} value={iss.id}>
                   {iss.employee_name_snapshot} ·{' '}
                   {iss.pipe_code_snapshot} (Remaining:{' '}
+                  {formatLengthFt(iss.remaining_length_ft, precision)} /{' '}
                   {formatWeightG(iss.remaining_weight_g, 0)})
                 </option>
               ))}
@@ -279,7 +328,8 @@ export function ReturnClient({
               <div className="flex justify-between">
                 <span className="text-slate-500">Already Returned:</span>
                 <span className="font-mono">
-                  {formatWeightG(selectedIssue.returned_weight_g)}
+                  {formatWeightG(selectedIssue.returned_weight_g)} (
+                  {formatLengthFt(selectedIssue.returned_length_ft, precision)})
                 </span>
               </div>
               <div className="flex justify-between text-[#9F4D27] font-semibold">
@@ -301,7 +351,7 @@ export function ReturnClient({
             </div>
           )}
 
-          <div className="grid sm:grid-cols-2 gap-4">
+          <div className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
                 Scale Unit
@@ -314,19 +364,36 @@ export function ReturnClient({
                 <option value="kg">Kilograms (kg)</option>
               </Select>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">
-                Returned Copper Weight ({unit}) *
-              </label>
-              <Input
-                type="number"
-                step="any"
-                min="0"
-                required
-                value={returnedWeight}
-                onChange={(e) => setReturnedWeight(e.target.value)}
-                className="font-mono font-semibold"
-              />
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  Returned Copper Weight ({unit}) *
+                </label>
+                <Input
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  placeholder={unit === 'g' ? 'e.g. 500' : 'e.g. 0.50'}
+                  value={returnedWeight}
+                  onChange={(e) => handleReturnWeightChange(e.target.value)}
+                  className="font-mono font-semibold"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  Returned Length (ft) — Auto-calculates Weight
+                </label>
+                <Input
+                  type="number"
+                  step="any"
+                  min="0"
+                  placeholder="e.g. 5"
+                  value={returnedLengthFt}
+                  onChange={(e) => handleReturnLengthChange(e.target.value)}
+                  className="font-mono font-semibold"
+                />
+              </div>
             </div>
           </div>
 

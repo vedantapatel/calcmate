@@ -3,9 +3,11 @@
 import { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Scale, RotateCcw, AlertCircle, Ruler } from 'lucide-react';
+import { Scale, RotateCcw, AlertCircle, Ruler, ArrowLeftRight } from 'lucide-react';
 import {
   calculateCopperLength,
+  calculateCopperWeight,
+  type CalculationDirection,
   type MeasurementMethod,
   type WeightUnit,
 } from '@/lib/calc/copper';
@@ -18,6 +20,8 @@ import { cn } from '@/lib/utils/cn';
 export function QuickPublicCalculator() {
   const [calUnit, setCalUnit] = useState<'g' | 'kg'>('g');
   const [calValue, setCalValue] = useState('');
+  const [direction, setDirection] =
+    useState<CalculationDirection>('weight_to_length');
   const [method, setMethod] = useState<MeasurementMethod>('direct');
   const [unit, setUnit] = useState<WeightUnit>('g');
 
@@ -25,6 +29,7 @@ export function QuickPublicCalculator() {
   const [tareWeight, setTareWeight] = useState('');
   const [beforeWeight, setBeforeWeight] = useState('');
   const [afterWeight, setAfterWeight] = useState('');
+  const [lengthFt, setLengthFt] = useState('');
 
   const gramsPerFoot = useMemo(() => {
     try {
@@ -43,7 +48,9 @@ export function QuickPublicCalculator() {
       : beforeWeight.trim() !== '' && afterWeight.trim() !== '';
 
   const outcome = useMemo(() => {
-    if (!gramsPerFoot || !hasWeightInput) return null;
+    if (direction !== 'weight_to_length' || !gramsPerFoot || !hasWeightInput) {
+      return null;
+    }
     return calculateCopperLength({
       method,
       unit,
@@ -54,7 +61,28 @@ export function QuickPublicCalculator() {
       afterWeight,
       displayPrecision: 2,
     });
-  }, [gramsPerFoot, hasWeightInput, method, unit, grossWeight, tareWeight, beforeWeight, afterWeight]);
+  }, [
+    direction,
+    gramsPerFoot,
+    hasWeightInput,
+    method,
+    unit,
+    grossWeight,
+    tareWeight,
+    beforeWeight,
+    afterWeight,
+  ]);
+
+  const weightOutcome = useMemo(() => {
+    if (direction !== 'length_to_weight' || !gramsPerFoot || !lengthFt.trim()) {
+      return null;
+    }
+    return calculateCopperWeight({
+      gramsPerFoot,
+      lengthFt,
+      displayPrecision: 2,
+    });
+  }, [direction, gramsPerFoot, lengthFt]);
 
   function handleReset() {
     setCalValue('');
@@ -62,6 +90,57 @@ export function QuickPublicCalculator() {
     setTareWeight('');
     setBeforeWeight('');
     setAfterWeight('');
+    setLengthFt('');
+  }
+
+  function handleDirectWeightChange(val: string) {
+    setGrossWeight(val);
+    if (!gramsPerFoot || !val.trim()) {
+      if (!val.trim()) setLengthFt('');
+      return;
+    }
+    try {
+      const grossRaw = new Decimal(val.trim());
+      const tareRaw = tareWeight.trim() ? new Decimal(tareWeight.trim()) : new Decimal(0);
+      const cal = new Decimal(gramsPerFoot);
+      if (grossRaw.isFinite() && tareRaw.isFinite() && cal.gt(0)) {
+        const netG = unit === 'kg' ? grossRaw.minus(tareRaw).times(1000) : grossRaw.minus(tareRaw);
+        if (netG.gt(0)) {
+          setLengthFt(netG.div(cal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+        } else {
+          setLengthFt('');
+        }
+      }
+    } catch {
+      // ignore partial input
+    }
+  }
+
+  function handleDirectLengthChange(val: string) {
+    setLengthFt(val);
+    if (!gramsPerFoot || !val.trim()) {
+      if (!val.trim()) setGrossWeight('');
+      return;
+    }
+    try {
+      const len = new Decimal(val.trim());
+      const tareRaw = tareWeight.trim() ? new Decimal(tareWeight.trim()) : new Decimal(0);
+      const cal = new Decimal(gramsPerFoot);
+      if (len.isFinite() && len.gt(0) && tareRaw.isFinite() && cal.gt(0)) {
+        const netG = len.times(cal);
+        const netInUnit = unit === 'kg' ? netG.div(1000) : netG;
+        const grossInUnit = netInUnit.plus(tareRaw);
+        setGrossWeight(
+          grossInUnit
+            .toDecimalPlaces(unit === 'kg' ? 3 : 2, Decimal.ROUND_HALF_UP)
+            .toString()
+        );
+      } else {
+        setGrossWeight('');
+      }
+    } catch {
+      // ignore partial input
+    }
   }
 
   return (
@@ -74,7 +153,7 @@ export function QuickPublicCalculator() {
           <div>
             <CardTitle>Quick Material Calculator</CardTitle>
             <CardDescription>
-              Enter weight per foot and measured material weight — no login required
+              Calculate length from weight or weight from length — no login required
             </CardDescription>
           </div>
         </div>
@@ -115,37 +194,69 @@ export function QuickPublicCalculator() {
           />
         </div>
 
-        {/* Method & Scale Unit */}
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Method
-            </span>
-            <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
-              {(
-                [
-                  { id: 'direct', label: 'Direct' },
-                  { id: 'before_after', label: 'Before/After' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setMethod(m.id)}
-                  className={cn(
-                    'rounded-lg py-1.5 text-xs font-semibold cursor-pointer',
-                    method === m.id ? 'bg-white shadow-xs text-slate-900' : 'text-slate-600'
-                  )}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+        {/* Direction Switcher */}
+        <div className="space-y-1">
+          <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <ArrowLeftRight className="h-3 w-3 text-[#B85D32]" />
+            Mode
+          </span>
+          <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
+            {(
+              [
+                { id: 'weight_to_length', label: 'Weight → Length' },
+                { id: 'length_to_weight', label: 'Length → Weight' },
+              ] as const
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => setDirection(d.id)}
+                className={cn(
+                  'rounded-lg py-1.5 text-xs font-semibold cursor-pointer',
+                  direction === d.id
+                    ? 'bg-white shadow-xs text-slate-900'
+                    : 'text-slate-600'
+                )}
+              >
+                {d.label}
+              </button>
+            ))}
           </div>
+        </div>
+
+        {/* Method & Scale Unit */}
+        <div className={cn('grid gap-3', direction === 'weight_to_length' ? 'grid-cols-2' : 'grid-cols-1')}>
+          {direction === 'weight_to_length' && (
+            <div className="space-y-1">
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Method
+              </span>
+              <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
+                {(
+                  [
+                    { id: 'direct', label: 'Direct' },
+                    { id: 'before_after', label: 'Before/After' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMethod(m.id)}
+                    className={cn(
+                      'rounded-lg py-1.5 text-xs font-semibold cursor-pointer',
+                      method === m.id ? 'bg-white shadow-xs text-slate-900' : 'text-slate-600'
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-1">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Scale Unit
+              {direction === 'weight_to_length' ? 'Scale Unit' : 'Output Unit'}
             </span>
             <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
               {(
@@ -170,35 +281,75 @@ export function QuickPublicCalculator() {
           </div>
         </div>
 
-        {/* Weight inputs */}
+        {/* Weight or Length inputs */}
         <AnimatePresence mode="wait">
-          {method === 'direct' ? (
+          {direction === 'length_to_weight' ? (
+            <motion.div
+              key="pub-l2w"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14 }}
+              className="space-y-1"
+            >
+              <label className="text-xs font-semibold text-slate-700">
+                Material Length (ft)
+              </label>
+              <Input
+                type="number"
+                step="any"
+                min="0"
+                inputMode="decimal"
+                placeholder="Enter length in feet"
+                value={lengthFt}
+                onChange={(e) => setLengthFt(e.target.value)}
+                className="font-mono font-semibold"
+              />
+            </motion.div>
+          ) : method === 'direct' ? (
             <motion.div
               key="pub-direct"
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.14 }}
-              className="grid grid-cols-2 gap-3"
+              className="space-y-2.5"
             >
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700">
-                  Measured Weight ({unit})
-                </label>
-                <Input
-                  type="number"
-                  step="any"
-                  min="0"
-                  inputMode="decimal"
-                  placeholder="Enter weight"
-                  value={grossWeight}
-                  onChange={(e) => setGrossWeight(e.target.value)}
-                  className="font-mono font-semibold"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Measured Weight ({unit})
+                  </label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    inputMode="decimal"
+                    placeholder="Enter weight"
+                    value={grossWeight}
+                    onChange={(e) => handleDirectWeightChange(e.target.value)}
+                    className="font-mono font-semibold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Length (ft)
+                  </label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    inputMode="decimal"
+                    placeholder="Enter ft"
+                    value={lengthFt}
+                    onChange={(e) => handleDirectLengthChange(e.target.value)}
+                    className="font-mono font-semibold"
+                  />
+                </div>
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-semibold text-slate-700">
-                  Tare ({unit})
+                  Tare ({unit}) — Optional
                 </label>
                 <Input
                   type="number"
@@ -259,8 +410,12 @@ export function QuickPublicCalculator() {
         <div className="rounded-2xl bg-[#0F172A] text-white p-4 space-y-2">
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#E38B5B] font-bold">
             <span className="flex items-center gap-1.5">
-              <Ruler className="h-3.5 w-3.5" />
-              Calculated Length
+              {direction === 'weight_to_length' ? (
+                <Ruler className="h-3.5 w-3.5" />
+              ) : (
+                <Scale className="h-3.5 w-3.5" />
+              )}
+              {direction === 'weight_to_length' ? 'Calculated Length' : 'Calculated Weight'}
             </span>
             <button
               type="button"
@@ -272,41 +427,86 @@ export function QuickPublicCalculator() {
             </button>
           </div>
 
-          {outcome && !outcome.ok ? (
+          {direction === 'weight_to_length' ? (
+            outcome && !outcome.ok ? (
+              <div className="text-xs text-red-300 flex items-center gap-2 py-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{outcome.error}</span>
+              </div>
+            ) : outcome && outcome.ok ? (
+              <div className="flex items-end justify-between gap-4 pt-1">
+                <div>
+                  <div className="flex items-baseline gap-1.5">
+                    <AnimatedNumber
+                      value={Number(outcome.data.calculatedLengthFt)}
+                      decimals={2}
+                      className="font-mono text-3xl font-bold text-white tabular-nums"
+                    />
+                    <span className="text-sm font-semibold text-[#E38B5B]">ft</span>
+                  </div>
+                  <p className="font-mono text-xs text-slate-300 mt-0.5">
+                    ≈ {outcome.data.feetInches.formatted}
+                  </p>
+                </div>
+                <div className="text-right font-mono text-xs text-slate-300">
+                  <p>
+                    Net:{' '}
+                    <strong className="text-white">
+                      {Number(outcome.data.netWeightG).toFixed(1)} g
+                    </strong>
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    ({Number(outcome.data.gramsPerFoot).toFixed(2)} g/ft)
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="font-mono text-2xl font-bold text-slate-600 py-1">
+                0.00 <span className="text-sm">ft</span>
+              </p>
+            )
+          ) : weightOutcome && !weightOutcome.ok ? (
             <div className="text-xs text-red-300 flex items-center gap-2 py-2">
               <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{outcome.error}</span>
+              <span>{weightOutcome.error}</span>
             </div>
-          ) : outcome && outcome.ok ? (
+          ) : weightOutcome && weightOutcome.ok ? (
             <div className="flex items-end justify-between gap-4 pt-1">
               <div>
                 <div className="flex items-baseline gap-1.5">
                   <AnimatedNumber
-                    value={Number(outcome.data.calculatedLengthFt)}
-                    decimals={2}
+                    value={
+                      unit === 'kg'
+                        ? Number(weightOutcome.data.netWeightKg)
+                        : Number(weightOutcome.data.netWeightG)
+                    }
+                    decimals={unit === 'kg' ? 3 : 2}
                     className="font-mono text-3xl font-bold text-white tabular-nums"
                   />
-                  <span className="text-sm font-semibold text-[#E38B5B]">ft</span>
+                  <span className="text-sm font-semibold text-[#E38B5B]">{unit}</span>
                 </div>
                 <p className="font-mono text-xs text-slate-300 mt-0.5">
-                  ≈ {outcome.data.feetInches.formatted}
+                  ≈{' '}
+                  {unit === 'kg'
+                    ? `${Number(weightOutcome.data.netWeightG).toFixed(1)} g`
+                    : `${Number(weightOutcome.data.netWeightKg).toFixed(4)} kg`}
                 </p>
               </div>
               <div className="text-right font-mono text-xs text-slate-300">
                 <p>
-                  Net:{' '}
+                  Length:{' '}
                   <strong className="text-white">
-                    {Number(outcome.data.netWeightG).toFixed(1)} g
+                    {weightOutcome.data.formattedLengthFt} ft
                   </strong>
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  ({Number(outcome.data.gramsPerFoot).toFixed(2)} g/ft)
+                  ({Number(weightOutcome.data.gramsPerFoot).toFixed(2)} g/ft)
                 </p>
               </div>
             </div>
           ) : (
             <p className="font-mono text-2xl font-bold text-slate-600 py-1">
-              0.00 <span className="text-sm">ft</span>
+              0.00 <span className="text-sm">{unit}</span>
             </p>
           )}
         </div>

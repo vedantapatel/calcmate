@@ -36,6 +36,7 @@ export async function updateAppSettingsAction(
       scale_resolution_g: parsed.data.scale_resolution_g,
       return_tolerance_g: parsed.data.return_tolerance_g,
       display_precision_ft: parsed.data.display_precision_ft,
+      restock_returns_to_roll: parsed.data.restock_returns_to_roll,
       updated_by: ctx.userId,
     };
 
@@ -75,6 +76,9 @@ export async function updateAppSettingsAction(
     revalidatePath('/');
     revalidatePath('/settings');
     revalidatePath('/calculator');
+    revalidatePath('/pipes');
+    revalidatePath('/transactions');
+    revalidatePath('/sites');
     return { ok: true, data };
   } catch (err) {
     return {

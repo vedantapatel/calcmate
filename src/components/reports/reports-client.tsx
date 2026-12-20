@@ -21,8 +21,27 @@ export function ReportsClient({
   precision,
 }: ReportsClientProps) {
   const [period, setPeriod] = useState<'all' | 'today' | '7d' | '30d' | 'custom'>('all');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('all');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+
+  const employeeOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const i of issues) {
+      if (i.status === 'posted' && !map.has(i.employee_id)) {
+        map.set(i.employee_id, i.employee_name_snapshot);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [issues]);
+
+  const issueMap = useMemo(() => {
+    const m = new Map<string, IssueTransaction>();
+    issues.forEach((i) => m.set(i.id, i));
+    return m;
+  }, [issues]);
 
   const { filteredIssues, filteredReturns } = useMemo(() => {
     const now = new Date();
@@ -47,6 +66,9 @@ export function ReportsClient({
 
     const fi = issues.filter((i) => {
       if (i.status !== 'posted') return false;
+      if (selectedEmployeeId !== 'all' && i.employee_id !== selectedEmployeeId) {
+        return false;
+      }
       const day = i.created_at.slice(0, 10);
       if (startStr && day < startStr) return false;
       if (endStr && day > endStr) return false;
@@ -55,6 +77,10 @@ export function ReportsClient({
 
     const fr = returns.filter((r) => {
       if (r.status !== 'posted') return false;
+      if (selectedEmployeeId !== 'all') {
+        const parent = issueMap.get(r.issue_transaction_id);
+        if (!parent || parent.employee_id !== selectedEmployeeId) return false;
+      }
       const day = r.created_at.slice(0, 10);
       if (startStr && day < startStr) return false;
       if (endStr && day > endStr) return false;
@@ -62,13 +88,7 @@ export function ReportsClient({
     });
 
     return { filteredIssues: fi, filteredReturns: fr };
-  }, [issues, returns, period, fromDate, toDate]);
-
-  const issueMap = useMemo(() => {
-    const m = new Map<string, IssueTransaction>();
-    issues.forEach((i) => m.set(i.id, i));
-    return m;
-  }, [issues]);
+  }, [issues, returns, issueMap, period, selectedEmployeeId, fromDate, toDate]);
 
   const totals = useMemo(() => {
     let issW = new Decimal(0);
@@ -254,6 +274,19 @@ export function ReportsClient({
             <option value="30d">Last 30 Days</option>
             <option value="custom">Custom Range</option>
           </Select>
+          <Select
+            aria-label="Filter by employee"
+            value={selectedEmployeeId}
+            onChange={(e) => setSelectedEmployeeId(e.target.value)}
+            className="w-52 h-9 text-xs font-semibold"
+          >
+            <option value="all">All Employees</option>
+            {employeeOptions.map((emp) => (
+              <option key={emp.id} value={emp.id}>
+                {emp.name}
+              </option>
+            ))}
+          </Select>
           {period === 'custom' && (
             <>
               <Input
@@ -287,28 +320,34 @@ export function ReportsClient({
         <Card>
           <CardContent className="p-5">
             <p className="text-xs font-bold uppercase text-slate-500">Total Issued</p>
-            <p className="mt-1 font-mono text-2xl font-bold">
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900">
               {formatLengthFt(totals.issL, precision)}
             </p>
-            <p className="text-xs text-slate-500 font-mono">{formatWeightG(totals.issW)}</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold text-slate-700">
+              {formatWeightG(totals.issW)}
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-5">
             <p className="text-xs font-bold uppercase text-slate-500">Total Returned</p>
-            <p className="mt-1 font-mono text-2xl font-bold text-emerald-700">
+            <p className="mt-1 font-mono text-xl font-bold text-emerald-700">
               {formatLengthFt(totals.retL, precision)}
             </p>
-            <p className="text-xs text-slate-500 font-mono">{formatWeightG(totals.retW)}</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold text-emerald-700/80">
+              {formatWeightG(totals.retW)}
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-5">
             <p className="text-xs font-bold uppercase text-slate-500">Net Consumption</p>
-            <p className="mt-1 font-mono text-2xl font-bold text-[#B85D32]">
+            <p className="mt-1 font-mono text-xl font-bold text-[#B85D32]">
               {formatLengthFt(totals.netL, precision)}
             </p>
-            <p className="text-xs text-slate-500 font-mono">{formatWeightG(totals.netW)}</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold text-[#9F4D27]">
+              {formatWeightG(totals.netW)}
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -339,14 +378,29 @@ export function ReportsClient({
                     <tr key={e.id}>
                       <td className="px-4 py-3 font-semibold">{e.name}</td>
                       <td className="px-4 py-3 text-right font-mono">{e.issuesCount}</td>
-                      <td className="px-4 py-3 text-right font-mono">
-                        {formatLengthFt(e.issL.toFixed(4), precision)}
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-semibold text-slate-900">
+                          {formatLengthFt(e.issL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-medium text-slate-600">
+                          {formatWeightG(e.issW.toFixed(4))}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-emerald-700">
-                        {formatLengthFt(e.retL.toFixed(4), precision)}
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-semibold text-emerald-700">
+                          {formatLengthFt(e.retL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-medium text-emerald-700/80">
+                          {formatWeightG(e.retW.toFixed(4))}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold text-[#B85D32]">
-                        {formatLengthFt(e.netL.toFixed(4), precision)}
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-bold text-[#B85D32]">
+                          {formatLengthFt(e.netL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-semibold text-[#9F4D27]">
+                          {formatWeightG(e.netW.toFixed(4))}
+                        </p>
                       </td>
                     </tr>
                   ))}
@@ -359,7 +413,12 @@ export function ReportsClient({
 
       <Card>
         <CardHeader className="border-b border-[#E7E2DA]">
-          <CardTitle>Material-Specification-Wise Usage</CardTitle>
+          <CardTitle>
+            Material-Specification-Wise Usage
+            {selectedEmployeeId !== 'all'
+              ? ` — ${employeeOptions.find((e) => e.id === selectedEmployeeId)?.name || ''}`
+              : ''}
+          </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           {byPipe.length === 0 ? (
@@ -384,14 +443,29 @@ export function ReportsClient({
                         <span className="font-mono text-xs text-slate-500 mr-2">{p.code}</span>
                         {p.name}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono">
-                        {formatLengthFt(p.issL.toFixed(4), precision)}
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-semibold text-slate-900">
+                          {formatLengthFt(p.issL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-medium text-slate-600">
+                          {formatWeightG(p.issW.toFixed(4))}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-emerald-700">
-                        {formatLengthFt(p.retL.toFixed(4), precision)}
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-semibold text-emerald-700">
+                          {formatLengthFt(p.retL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-medium text-emerald-700/80">
+                          {formatWeightG(p.retW.toFixed(4))}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold text-[#B85D32]">
-                        {formatLengthFt(p.netL.toFixed(4), precision)}
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-bold text-[#B85D32]">
+                          {formatLengthFt(p.netL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-semibold text-[#9F4D27]">
+                          {formatWeightG(p.netW.toFixed(4))}
+                        </p>
                       </td>
                     </tr>
                   ))}

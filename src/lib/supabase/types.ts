@@ -12,6 +12,7 @@ export interface AppSettings {
   scale_resolution_g: string;
   return_tolerance_g: string;
   display_precision_ft: number;
+  restock_returns_to_roll?: boolean;
   updated_by: string | null;
   updated_at: string;
 }
@@ -52,6 +53,9 @@ export interface PipeSpecification {
   id: string;
   pipe_code: string;
   pipe_name: string;
+  package_name: string | null;
+  initial_weight_g: string | null;
+  initial_length_ft: string | null;
   outside_diameter_mm: string | null;
   wall_thickness_mm: string | null;
   material_type: string | null;
@@ -78,8 +82,30 @@ export interface PipeCalibrationRevision {
   created_at: string;
 }
 
+export interface MaterialRoll {
+  id: string;
+  pipe_specification_id: string;
+  roll_name: string;
+  initial_weight_g: string | null;
+  initial_length_ft: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface MaterialRollWithBalance extends MaterialRoll {
+  used_weight_g: string;
+  used_length_ft: string;
+  remaining_weight_g: string | null;
+  remaining_length_ft: string | null;
+}
+
 export interface PipeWithActiveCalibration extends PipeSpecification {
   active_calibration: PipeCalibrationRevision | null;
+  rolls?: MaterialRollWithBalance[];
+  used_weight_g?: string;
+  used_length_ft?: string;
+  remaining_weight_g?: string | null;
+  remaining_length_ft?: string | null;
 }
 
 export interface Site {
@@ -111,6 +137,8 @@ export interface IssueTransaction {
   after_weight_g: string | null;
   net_weight_g: string;
   calculated_length_ft: string;
+  roll_id?: string | null;
+  roll_name_snapshot?: string | null;
   site_name: string | null;
   job_reference: string | null;
   notes: string | null;
@@ -160,4 +188,30 @@ export interface IssueWithBalance extends IssueTransaction {
   returned_length_ft: string;
   remaining_weight_g: string;
   remaining_length_ft: string;
+}
+
+export type EmployeeReturnRequestStatus = 'pending' | 'verified' | 'rejected';
+
+export interface EmployeeReturnRequest {
+  id: string;
+  organization_id: string | null;
+  employee_id: string;
+  issue_transaction_id: string;
+  site_name: string;
+  pipe_specification_id: string;
+  pipe_code_snapshot: string;
+  pipe_name_snapshot: string;
+  grams_per_foot_snapshot: string;
+  original_input_unit: WeightUnit;
+  requested_weight_g: string;
+  requested_length_ft: string;
+  notes: string | null;
+  status: EmployeeReturnRequestStatus;
+  rejection_reason: string | null;
+  return_transaction_id: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  employee_name?: string;
 }

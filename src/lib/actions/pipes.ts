@@ -1,11 +1,22 @@
 'use server';
 
+import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { assertServerRole } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
-import { calibrationSchema, pipeSpecificationSchema } from '@/lib/validations/schemas';
+import {
+  calibrationSchema,
+  materialRollSchema,
+  pipeSpecificationSchema,
+} from '@/lib/validations/schemas';
 import { calculateSampleGramsPerFoot } from '@/lib/calc/copper';
-import type { PipeCalibrationRevision, PipeSpecification } from '@/lib/supabase/types';
+import type {
+  IssueTransaction,
+  MaterialRoll,
+  PipeCalibrationRevision,
+  PipeSpecification,
+  ReturnTransaction,
+} from '@/lib/supabase/types';
 import type { ActionResult } from './employees';
 
 export async function createPipeSpecificationAction(
@@ -24,6 +35,9 @@ export async function createPipeSpecificationAction(
       .insert({
         pipe_code: parsed.data.pipe_code.toUpperCase(),
         pipe_name: parsed.data.pipe_name,
+        package_name: parsed.data.package_name || null,
+        initial_weight_g: parsed.data.initial_weight_g || null,
+        initial_length_ft: parsed.data.initial_length_ft || null,
         outside_diameter_mm: parsed.data.outside_diameter_mm || null,
         wall_thickness_mm: parsed.data.wall_thickness_mm || null,
         material_type: parsed.data.material_type || null,
@@ -91,6 +105,9 @@ export async function updatePipeSpecificationAction(
       .update({
         pipe_code: parsed.data.pipe_code.toUpperCase(),
         pipe_name: parsed.data.pipe_name,
+        package_name: parsed.data.package_name || null,
+        initial_weight_g: parsed.data.initial_weight_g || null,
+        initial_length_ft: parsed.data.initial_length_ft || null,
         outside_diameter_mm: parsed.data.outside_diameter_mm || null,
         wall_thickness_mm: parsed.data.wall_thickness_mm || null,
         material_type: parsed.data.material_type || null,
@@ -213,6 +230,141 @@ export async function activateCalibrationRevisionAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to activate calibration',
+    };
+  }
+}
+
+export async function createMaterialRollAction(
+  raw: unknown
+): Promise<ActionResult<MaterialRoll>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const parsed = materialRollSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid roll data',
+      };
+    }
+
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('material_rolls')
+      .insert({
+        pipe_specification_id: parsed.data.pipe_specification_id,
+        organization_id: ctx.profile.organization_id,
+        roll_name: parsed.data.roll_name,
+        initial_weight_g: parsed.data.initial_weight_g || null,
+        initial_length_ft: parsed.data.initial_length_ft || null,
+        created_by: ctx.userId,
+      })
+      .select()
+      .single<MaterialRoll>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/pipes');
+    revalidatePath('/calculator');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/sites');
+    revalidatePath('/');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to add roll',
+    };
+  }
+}
+
+export async function deleteMaterialRollAction(
+  rollId: string
+): Promise<ActionResult<{ id: string }>> {
+  try {
+    await assertServerRole(['admin']);
+    const supabase = await createClient();
+    const { error } = await supabase
+      .from('material_rolls')
+      .delete()
+      .eq('id', rollId);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/pipes');
+    revalidatePath('/calculator');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/sites');
+    revalidatePath('/');
+    return { ok: true, data: { id: rollId } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to delete roll',
+    };
+  }
+}
+
+export interface RollHistoryData {
+  issues: IssueTransaction[];
+  returns: ReturnTransaction[];
+}
+
+export async function getRollHistoryAction(
+  rollId: string
+): Promise<ActionResult<RollHistoryData>> {
+  try {
+    await assertServerRole(['admin']);
+    const parsedId = z.string().uuid('Invalid roll ID').safeParse(rollId);
+    if (!parsedId.success) {
+      return { ok: false, error: 'Invalid roll ID' };
+    }
+
+    const supabase = await createClient();
+    const { data: issues, error: issueError } = await supabase
+      .from('issue_transactions')
+      .select('*')
+      .eq('roll_id', parsedId.data)
+      .order('created_at', { ascending: false })
+      .returns<IssueTransaction[]>();
+
+    if (issueError) {
+      return { ok: false, error: issueError.message };
+    }
+
+    const issueIds = (issues || []).map((i) => i.id);
+    let returns: ReturnTransaction[] = [];
+
+    if (issueIds.length > 0) {
+      const { data: returnRows, error: returnError } = await supabase
+        .from('return_transactions')
+        .select('*')
+        .in('issue_transaction_id', issueIds)
+        .order('created_at', { ascending: false })
+        .returns<ReturnTransaction[]>();
+
+      if (returnError) {
+        return { ok: false, error: returnError.message };
+      }
+      returns = returnRows || [];
+    }
+
+    return {
+      ok: true,
+      data: {
+        issues: issues || [],
+        returns,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to load roll history',
     };
   }
 }

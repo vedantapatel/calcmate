@@ -5,6 +5,7 @@ Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
 export type MeasurementMethod = 'direct' | 'before_after';
 export type WeightUnit = 'g' | 'kg';
+export type CalculationDirection = 'weight_to_length' | 'length_to_weight';
 
 export interface CopperCalculationInput {
   method: MeasurementMethod;
@@ -326,6 +327,77 @@ export function calculateReturnFromIssue(
       remainingAfterReturnG: remainingAfterG
         .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
         .toFixed(4),
+    },
+  };
+}
+
+export interface WeightFromLengthInput {
+  gramsPerFoot: string | number;
+  lengthFt: string | number;
+  displayPrecision?: number;
+}
+
+export interface WeightFromLengthResult {
+  gramsPerFoot: string;
+  inputLengthFt: string;
+  formattedLengthFt: string;
+  feetInches: FeetInchesBreakdown;
+  netWeightG: string;
+  netWeightKg: string;
+  formattedWeightG: string;
+  formattedWeightKg: string;
+}
+
+export type WeightCalculationOutcome =
+  | { ok: true; data: WeightFromLengthResult }
+  | { ok: false; error: string };
+
+export function calculateCopperWeight(
+  input: WeightFromLengthInput
+): WeightCalculationOutcome {
+  const cal = parseDecimal(input.gramsPerFoot);
+  if (!cal || cal.lte(0)) {
+    return {
+      ok: false,
+      error: 'A verified positive calibration (g/ft) is required.',
+    };
+  }
+
+  const lengthFt = parseDecimal(input.lengthFt);
+  if (!lengthFt || lengthFt.lte(0)) {
+    return {
+      ok: false,
+      error: 'Length must be greater than zero.',
+    };
+  }
+
+  const precision =
+    typeof input.displayPrecision === 'number' &&
+    input.displayPrecision >= 1 &&
+    input.displayPrecision <= 4
+      ? input.displayPrecision
+      : 2;
+
+  const netWeightG = lengthFt.times(cal);
+  const netWeightKg = netWeightG.div(1000);
+
+  return {
+    ok: true,
+    data: {
+      gramsPerFoot: cal.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+      inputLengthFt: lengthFt.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+      formattedLengthFt: lengthFt
+        .toDecimalPlaces(precision, Decimal.ROUND_HALF_UP)
+        .toFixed(precision),
+      feetInches: formatFeetAndInches(lengthFt),
+      netWeightG: netWeightG.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+      netWeightKg: netWeightKg.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+      formattedWeightG: netWeightG
+        .toDecimalPlaces(precision, Decimal.ROUND_HALF_UP)
+        .toFixed(precision),
+      formattedWeightKg: netWeightKg
+        .toDecimalPlaces(Math.max(precision, 3), Decimal.ROUND_HALF_UP)
+        .toFixed(Math.max(precision, 3)),
     },
   };
 }

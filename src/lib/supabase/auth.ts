@@ -18,6 +18,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   scale_resolution_g: '1.0000',
   return_tolerance_g: '5.0000',
   display_precision_ft: 2,
+  restock_returns_to_roll: true,
   updated_by: null,
   updated_at: '2026-01-01T00:00:00.000Z',
 };

@@ -6,7 +6,11 @@ import {
   getPipesWithActiveCalibration,
 } from '@/lib/supabase/queries';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
-import type { IssueTransaction, ReturnTransaction } from '@/lib/supabase/types';
+import type {
+  EmployeeReturnRequest,
+  IssueTransaction,
+  ReturnTransaction,
+} from '@/lib/supabase/types';
 import { SitesClient } from '@/components/sites/sites-client';
 import { FadeInSlide } from '@/components/ui/motion-primitives';
 
@@ -14,7 +18,7 @@ export default async function SitesPage() {
   const configured = isServerSupabaseConfigured();
   const supabase = configured ? await createClient() : null;
 
-  const [ctx, sites, employees, pipes, issRes, retRes] = await Promise.all([
+  const [ctx, sites, employees, pipes, issRes, retRes, reqRes] = await Promise.all([
     requireAuth(['admin', 'operator', 'viewer']),
     getAllSites(),
     getAllEmployees(),
@@ -35,6 +39,14 @@ export default async function SitesPage() {
           .limit(500)
           .returns<ReturnTransaction[]>()
       : Promise.resolve({ data: [] as ReturnTransaction[] }),
+    supabase
+      ? supabase
+          .from('employee_return_requests')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(300)
+          .returns<EmployeeReturnRequest[]>()
+      : Promise.resolve({ data: [] as EmployeeReturnRequest[] }),
   ]);
 
   const settings = ctx.settings || DEFAULT_APP_SETTINGS;
@@ -65,6 +77,7 @@ export default async function SitesPage() {
           openIssues={openIssues}
           issues={issues}
           returns={returns}
+          returnRequests={reqRes.data || []}
           returnToleranceG={settings.return_tolerance_g}
           timezone={settings.timezone}
           precision={settings.display_precision_ft}

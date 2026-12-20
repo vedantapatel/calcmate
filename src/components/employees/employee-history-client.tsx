@@ -71,6 +71,55 @@ export function EmployeeHistoryClient({
     };
   }, [issues, returns]);
 
+  const byMaterial = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        code: string;
+        name: string;
+        issuesCount: number;
+        issW: Decimal;
+        issL: Decimal;
+        retW: Decimal;
+        retL: Decimal;
+      }
+    >();
+
+    for (const i of issues) {
+      if (i.status !== 'posted') continue;
+      const cur = map.get(i.pipe_specification_id) || {
+        code: i.pipe_code_snapshot,
+        name: i.pipe_name_snapshot,
+        issuesCount: 0,
+        issW: new Decimal(0),
+        issL: new Decimal(0),
+        retW: new Decimal(0),
+        retL: new Decimal(0),
+      };
+      cur.issuesCount += 1;
+      cur.issW = cur.issW.plus(i.net_weight_g);
+      cur.issL = cur.issL.plus(i.calculated_length_ft);
+      map.set(i.pipe_specification_id, cur);
+    }
+
+    for (const r of returns) {
+      if (r.status !== 'posted') continue;
+      const parent = issueMap.get(r.issue_transaction_id);
+      if (!parent) continue;
+      const cur = map.get(parent.pipe_specification_id);
+      if (!cur) continue;
+      cur.retW = cur.retW.plus(r.returned_weight_g);
+      cur.retL = cur.retL.plus(r.returned_length_ft);
+    }
+
+    return Array.from(map.entries()).map(([id, v]) => ({
+      id,
+      ...v,
+      netW: Decimal.max(0, v.issW.minus(v.retW)),
+      netL: Decimal.max(0, v.issL.minus(v.retL)),
+    }));
+  }, [issues, returns, issueMap]);
+
   const ledgerRows = useMemo(() => {
     const combined = [
       ...issues.map((i) => ({
@@ -192,31 +241,99 @@ export function EmployeeHistoryClient({
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-bold uppercase text-slate-500">Issued Total</p>
-            <p className="mt-1 font-mono text-2xl font-bold">
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900">
               {formatLengthFt(summary.issuedL, precision)}
             </p>
-            <p className="text-xs text-slate-500 font-mono">{formatWeightG(summary.issuedW)}</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold text-slate-700">
+              {formatWeightG(summary.issuedW)}
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-bold uppercase text-slate-500">Returned Total</p>
-            <p className="mt-1 font-mono text-2xl font-bold text-emerald-700">
+            <p className="mt-1 font-mono text-xl font-bold text-emerald-700">
               {formatLengthFt(summary.returnedL, precision)}
             </p>
-            <p className="text-xs text-slate-500 font-mono">{formatWeightG(summary.returnedW)}</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold text-emerald-700/80">
+              {formatWeightG(summary.returnedW)}
+            </p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-bold uppercase text-slate-500">Net Consumption</p>
-            <p className="mt-1 font-mono text-2xl font-bold text-[#B85D32]">
+            <p className="mt-1 font-mono text-xl font-bold text-[#B85D32]">
               {formatLengthFt(summary.netL, precision)}
             </p>
-            <p className="text-xs text-slate-500 font-mono">{formatWeightG(summary.netW)}</p>
+            <p className="mt-0.5 font-mono text-sm font-semibold text-[#9F4D27]">
+              {formatWeightG(summary.netW)}
+            </p>
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="border-b border-[#E7E2DA]">
+          <CardTitle>Material-Wise Usage Breakdown</CardTitle>
+        </CardHeader>
+        <CardContent className="p-0">
+          {byMaterial.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              No posted material usage for this employee yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Material</th>
+                    <th className="px-4 py-3 font-semibold text-right">Issues</th>
+                    <th className="px-4 py-3 font-semibold text-right">Issued</th>
+                    <th className="px-4 py-3 font-semibold text-right">Returned</th>
+                    <th className="px-4 py-3 font-semibold text-right">Net Consumption</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E7E2DA]">
+                  {byMaterial.map((m) => (
+                    <tr key={m.id} className="hover:bg-[#FAF8F5]/60">
+                      <td className="px-4 py-3 font-semibold text-slate-800">
+                        <span className="font-mono text-xs text-slate-500 mr-2">{m.code}</span>
+                        {m.name}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono">{m.issuesCount}</td>
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-semibold text-slate-900">
+                          {formatLengthFt(m.issL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-medium text-slate-600">
+                          {formatWeightG(m.issW.toFixed(4))}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-semibold text-emerald-700">
+                          {formatLengthFt(m.retL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-medium text-emerald-700/80">
+                          {formatWeightG(m.retW.toFixed(4))}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                        <p className="font-bold text-[#B85D32]">
+                          {formatLengthFt(m.netL.toFixed(4), precision)}
+                        </p>
+                        <p className="text-xs font-semibold text-[#9F4D27]">
+                          {formatWeightG(m.netW.toFixed(4))}
+                        </p>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="border-b border-[#E7E2DA]">

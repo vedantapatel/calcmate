@@ -22,6 +22,9 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
   const [displayPrecision, setDisplayPrecision] = useState(
     String(initialSettings.display_precision_ft)
   );
+  const [restockReturnsToRoll, setRestockReturnsToRoll] = useState(
+    initialSettings.restock_returns_to_roll ?? true
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -44,6 +47,7 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
       scale_resolution_g: scaleResolution,
       return_tolerance_g: returnTolerance,
       display_precision_ft: Number(displayPrecision),
+      restock_returns_to_roll: restockReturnsToRoll,
     });
 
     setSaving(false);
@@ -154,6 +158,23 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
               />
             </div>
           </div>
+
+          <label className="flex items-start gap-3 rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-3.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={restockReturnsToRoll}
+              onChange={(e) => setRestockReturnsToRoll(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[#B85D32]"
+            />
+            <div className="space-y-0.5">
+              <span className="block text-xs font-semibold text-slate-800">
+                Add Return Entries Back to Roll Stock
+              </span>
+              <span className="block text-[11px] text-slate-500">
+                When enabled, returned material is added back to the roll&apos;s remaining balance. When disabled, roll remaining stock only decreases on issue and returns do not restock the roll.
+              </span>
+            </div>
+          </label>
 
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">

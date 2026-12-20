@@ -28,6 +28,21 @@ export const pipeSpecificationSchema = z.object({
     .trim()
     .min(2, 'Pipe name is required')
     .max(120, 'Pipe name is too long'),
+  package_name: z.string().trim().max(120).optional().or(z.literal('')),
+  initial_weight_g: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) >= 0), {
+      message: 'Initial weight must be zero or positive',
+    }),
+  initial_length_ft: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) >= 0), {
+      message: 'Initial length must be zero or positive',
+    }),
   outside_diameter_mm: z
     .string()
     .trim()
@@ -88,6 +103,33 @@ export const calibrationSchema = z
     }
   });
 
+export const materialRollSchema = z
+  .object({
+    pipe_specification_id: z.string().uuid('Invalid material specification'),
+    roll_name: z
+      .string()
+      .trim()
+      .min(1, 'Roll name is required')
+      .max(120, 'Roll name is too long'),
+    initial_weight_g: z
+      .string()
+      .trim()
+      .optional()
+      .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) > 0), {
+        message: 'Initial weight must be positive',
+      }),
+    initial_length_ft: z
+      .string()
+      .trim()
+      .optional()
+      .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) > 0), {
+        message: 'Initial length must be positive',
+      }),
+  })
+  .refine((d) => Boolean(d.initial_weight_g || d.initial_length_ft), {
+    message: 'Enter either initial weight or initial length (ft)',
+  });
+
 export const siteSchema = z.object({
   site_name: z
     .string()
@@ -101,6 +143,7 @@ export const siteSchema = z.object({
 export const issueTransactionSchema = z.object({
   employee_id: z.string().uuid('Please select an employee'),
   pipe_specification_id: z.string().uuid('Please select a pipe specification'),
+  roll_id: z.string().uuid('Invalid roll').optional().or(z.literal('')),
   site_name: z
     .string()
     .trim()
@@ -125,6 +168,13 @@ export const returnTransactionSchema = z.object({
   idempotency_key: z.string().uuid('Invalid idempotency key'),
 });
 
+export const employeeReturnRequestSchema = z.object({
+  issue_transaction_id: z.string().uuid('Please select an issued material entry'),
+  original_input_unit: z.enum(['g', 'kg']),
+  returned_weight: z.string().trim().min(1, 'Return weight or length is required'),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
 export const appSettingsSchema = z.object({
   business_name: z.string().trim().min(2, 'Business name is required').max(120),
   timezone: z.string().trim().min(2, 'Timezone is required').max(64),
@@ -141,4 +191,5 @@ export const appSettingsSchema = z.object({
       message: 'Return tolerance cannot be negative',
     }),
   display_precision_ft: z.coerce.number().int().min(1).max(4),
+  restock_returns_to_roll: z.boolean().default(true),
 });

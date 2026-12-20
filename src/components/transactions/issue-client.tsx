@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import Decimal from 'decimal.js';
 import { motion } from 'framer-motion';
 import {
   ArrowUpRight,
@@ -39,6 +40,7 @@ interface IssueClientProps {
   onSuccess?: () => void;
   initialParams?: {
     pipeId?: string;
+    rollId?: string;
     method?: string;
     unit?: string;
     gross?: string;
@@ -72,6 +74,7 @@ export function IssueClient({
   const [pipeId, setPipeId] = useState(
     initialParams?.pipeId || calibratedPipes[0]?.id || ''
   );
+  const [rollId, setRollId] = useState(initialParams?.rollId || '');
   const [siteName, setSiteName] = useState(initialSiteName);
   const [method, setMethod] = useState<MeasurementMethod>(
     initialParams?.method === 'before_after' ? 'before_after' : 'direct'
@@ -83,6 +86,25 @@ export function IssueClient({
   const [tareWeight, setTareWeight] = useState(initialParams?.tare || '');
   const [beforeWeight, setBeforeWeight] = useState(initialParams?.before || '');
   const [afterWeight, setAfterWeight] = useState(initialParams?.after || '');
+  const [lengthFt, setLengthFt] = useState(() => {
+    if (!initialParams?.gross) return '';
+    const pipe = calibratedPipes.find(
+      (p) => p.id === (initialParams?.pipeId || calibratedPipes[0]?.id)
+    );
+    if (!pipe?.active_calibration) return '';
+    try {
+      const g = new Decimal(initialParams.gross);
+      const t = initialParams.tare ? new Decimal(initialParams.tare) : new Decimal(0);
+      const cal = new Decimal(pipe.active_calibration.grams_per_foot);
+      const netG = initialParams.unit === 'kg' ? g.minus(t).times(1000) : g.minus(t);
+      if (netG.gt(0) && cal.gt(0)) {
+        return netG.div(cal).toDecimalPlaces(precision, Decimal.ROUND_HALF_UP).toString();
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  });
   const [jobReference, setJobReference] = useState('');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
@@ -95,6 +117,65 @@ export function IssueClient({
     () => calibratedPipes.find((p) => p.id === pipeId) || null,
     [calibratedPipes, pipeId]
   );
+
+  const availableRolls = useMemo(() => {
+    if (!selectedPipe?.rolls) return [];
+    return selectedPipe.rolls.filter((r) => {
+      if (r.remaining_weight_g != null) return Number(r.remaining_weight_g) > 0;
+      if (r.remaining_length_ft != null) return Number(r.remaining_length_ft) > 0;
+      return true;
+    });
+  }, [selectedPipe]);
+
+  function handleDirectWeightChange(val: string) {
+    setGrossWeight(val);
+    if (!selectedPipe?.active_calibration || !val.trim()) {
+      if (!val.trim()) setLengthFt('');
+      return;
+    }
+    try {
+      const grossRaw = new Decimal(val.trim());
+      const tareRaw = tareWeight.trim() ? new Decimal(tareWeight.trim()) : new Decimal(0);
+      const cal = new Decimal(selectedPipe.active_calibration.grams_per_foot);
+      if (grossRaw.isFinite() && tareRaw.isFinite() && cal.gt(0)) {
+        const netG = unit === 'kg' ? grossRaw.minus(tareRaw).times(1000) : grossRaw.minus(tareRaw);
+        if (netG.gt(0)) {
+          setLengthFt(netG.div(cal).toDecimalPlaces(precision, Decimal.ROUND_HALF_UP).toString());
+        } else {
+          setLengthFt('');
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleDirectLengthChange(val: string) {
+    setLengthFt(val);
+    if (!selectedPipe?.active_calibration || !val.trim()) {
+      if (!val.trim()) setGrossWeight('');
+      return;
+    }
+    try {
+      const len = new Decimal(val.trim());
+      const tareRaw = tareWeight.trim() ? new Decimal(tareWeight.trim()) : new Decimal(0);
+      const cal = new Decimal(selectedPipe.active_calibration.grams_per_foot);
+      if (len.isFinite() && len.gt(0) && tareRaw.isFinite() && cal.gt(0)) {
+        const netG = len.times(cal);
+        const netInUnit = unit === 'kg' ? netG.div(1000) : netG;
+        const grossInUnit = netInUnit.plus(tareRaw);
+        setGrossWeight(
+          grossInUnit
+            .toDecimalPlaces(unit === 'kg' ? Math.max(precision, 3) : precision, Decimal.ROUND_HALF_UP)
+            .toString()
+        );
+      } else {
+        setGrossWeight('');
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   const preview = useMemo(() => {
     if (!selectedPipe?.active_calibration) return null;
@@ -124,6 +205,29 @@ export function IssueClient({
     precision,
   ]);
 
+  const selectedRoll = useMemo(
+    () => selectedPipe?.rolls?.find((r) => r.id === rollId) || null,
+    [selectedPipe, rollId]
+  );
+
+  const rollLimitError = useMemo(() => {
+    if (!selectedRoll || !preview || !preview.ok) return null;
+    if (selectedRoll.remaining_weight_g != null) {
+      const netG = new Decimal(preview.data.netWeightG);
+      const remG = new Decimal(selectedRoll.remaining_weight_g);
+      if (netG.gt(remG)) {
+        return `Issue amount (${preview.data.formattedLengthFt} ft / ${formatWeightG(preview.data.netWeightG)}) exceeds remaining material in "${selectedRoll.roll_name}" (${selectedRoll.remaining_length_ft != null ? formatLengthFt(selectedRoll.remaining_length_ft, precision) : '—'} / ${formatWeightG(selectedRoll.remaining_weight_g)}).`;
+      }
+    } else if (selectedRoll.remaining_length_ft != null) {
+      const lenFt = new Decimal(preview.data.calculatedLengthFt);
+      const remFt = new Decimal(selectedRoll.remaining_length_ft);
+      if (lenFt.gt(remFt)) {
+        return `Issue length (${preview.data.formattedLengthFt} ft) exceeds remaining length in "${selectedRoll.roll_name}" (${formatLengthFt(selectedRoll.remaining_length_ft, precision)}).`;
+      }
+    }
+    return null;
+  }, [selectedRoll, preview, precision]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!siteName.trim() || siteName.trim().length < 2) {
@@ -134,6 +238,10 @@ export function IssueClient({
       setError('Please enter valid weights before saving.');
       return;
     }
+    if (rollLimitError) {
+      setError(rollLimitError);
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -141,6 +249,7 @@ export function IssueClient({
     const res = await createIssueTransactionAction({
       employee_id: employeeId,
       pipe_specification_id: pipeId,
+      roll_id: rollId || undefined,
       site_name: siteName.trim(),
       measurement_method: method,
       original_input_unit: unit,
@@ -172,6 +281,7 @@ export function IssueClient({
     setTareWeight('');
     setBeforeWeight('');
     setAfterWeight('');
+    setLengthFt('');
     setJobReference('');
     setNotes('');
     setError(null);
@@ -241,6 +351,11 @@ export function IssueClient({
               </div>
             </div>
 
+            {receipt.roll_name_snapshot && (
+              <div className="text-xs text-slate-600">
+                <strong>Roll:</strong> {receipt.roll_name_snapshot}
+              </div>
+            )}
             {receipt.site_name && (
               <div className="text-xs text-slate-600">
                 <strong>Site Name:</strong> {receipt.site_name}
@@ -338,45 +453,64 @@ export function IssueClient({
               <Select
                 required
                 value={pipeId}
-                onChange={(e) => setPipeId(e.target.value)}
+                onChange={(e) => {
+                  setPipeId(e.target.value);
+                  setRollId('');
+                }}
               >
                 <option value="" disabled>
                   Choose material...
                 </option>
                 {calibratedPipes.map((pipe) => (
                   <option key={pipe.id} value={pipe.id}>
-                    {pipe.pipe_code} — {pipe.pipe_name} (
+                    {pipe.pipe_code} — {pipe.pipe_name}
+                    {pipe.package_name ? ` [${pipe.package_name}]` : ''} (
                     {Number(pipe.active_calibration?.grams_per_foot).toFixed(2)} g/ft)
                   </option>
                 ))}
               </Select>
+              {selectedPipe &&
+                (selectedPipe.package_name ||
+                  selectedPipe.remaining_length_ft != null ||
+                  selectedPipe.remaining_weight_g != null) && (
+                  <p className="text-[11px] font-mono text-emerald-700">
+                    {selectedPipe.package_name ? `Pkg: ${selectedPipe.package_name} · ` : ''}
+                    {selectedPipe.remaining_length_ft != null
+                      ? `Remaining: ${Number(selectedPipe.remaining_length_ft).toFixed(2)} ft`
+                      : ''}
+                    {selectedPipe.remaining_weight_g != null
+                      ? ` (${Number(selectedPipe.remaining_weight_g).toFixed(1)} g)`
+                      : ''}
+                  </p>
+                )}
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">
-              Site Name *
-            </label>
-            <Input
-              required
-              minLength={2}
-              list="site-name-options"
-              placeholder="Enter or select site name (e.g. Adajan Tower)"
-              value={siteName}
-              readOnly={lockSiteName}
-              onChange={(e) => setSiteName(e.target.value)}
-              className={lockSiteName ? 'bg-slate-50 font-semibold' : undefined}
-            />
-            {sites.length > 0 && (
-              <datalist id="site-name-options">
-                {sites
-                  .filter((s) => s.status === 'active')
-                  .map((s) => (
-                    <option key={s.id} value={s.site_name} />
-                  ))}
-              </datalist>
-            )}
-          </div>
+          {availableRolls.length > 0 && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">
+                Select Roll (Auto-deducts from chosen roll)
+              </label>
+              <Select
+                value={rollId}
+                onChange={(e) => setRollId(e.target.value)}
+              >
+                <option value="">No specific roll</option>
+                {availableRolls.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.roll_name} — Remaining:{' '}
+                    {r.remaining_length_ft != null
+                      ? `${Number(r.remaining_length_ft).toFixed(2)} ft`
+                      : '—'}{' '}
+                    /{' '}
+                    {r.remaining_weight_g != null
+                      ? `${Number(r.remaining_weight_g).toFixed(1)} g`
+                      : '—'}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
 
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -407,24 +541,41 @@ export function IssueClient({
           </div>
 
           {method === 'direct' ? (
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-700">
-                  Gross Weight ({unit}) *
-                </label>
-                <Input
-                  type="number"
-                  step="any"
-                  min="0"
-                  required
-                  value={grossWeight}
-                  onChange={(e) => setGrossWeight(e.target.value)}
-                  className="font-mono font-semibold"
-                />
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Gross Weight ({unit}) *
+                  </label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    placeholder={unit === 'g' ? 'e.g. 2500' : 'e.g. 2.50'}
+                    value={grossWeight}
+                    onChange={(e) => handleDirectWeightChange(e.target.value)}
+                    className="font-mono font-semibold"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Length (ft) — Auto-calculates Weight
+                  </label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="e.g. 25"
+                    value={lengthFt}
+                    onChange={(e) => handleDirectLengthChange(e.target.value)}
+                    className="font-mono font-semibold"
+                  />
+                </div>
               </div>
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-slate-700">
-                  Tare Weight ({unit})
+                  Tare Weight ({unit}) — Optional
                 </label>
                 <Input
                   type="number"
@@ -546,11 +697,25 @@ export function IssueClient({
             </p>
           )}
 
+          {rollLimitError && (
+            <div className="rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-xs text-red-200 flex items-start gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-300" />
+              <span>{rollLimitError}</span>
+            </div>
+          )}
+
           <Button
             type="submit"
             size="lg"
             className="w-full"
-            disabled={saving || !preview || !preview.ok || !employeeId || !pipeId}
+            disabled={
+              saving ||
+              !preview ||
+              !preview.ok ||
+              Boolean(rollLimitError) ||
+              !employeeId ||
+              !pipeId
+            }
           >
             <ArrowUpRight className="h-4 w-4" />
             {saving ? 'Posting Transaction...' : 'Confirm & Save Issue'}

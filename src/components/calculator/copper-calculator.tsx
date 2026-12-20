@@ -8,6 +8,7 @@ import {
   Scale,
   RotateCcw,
   ArrowRight,
+  ArrowLeftRight,
   Info,
   AlertCircle,
   CheckCircle2,
@@ -17,7 +18,9 @@ import {
 } from 'lucide-react';
 import {
   calculateCopperLength,
+  calculateCopperWeight,
   calculateSampleGramsPerFoot,
+  type CalculationDirection,
   type MeasurementMethod,
   type WeightUnit,
 } from '@/lib/calc/copper';
@@ -68,6 +71,8 @@ export function CopperCalculator({
   const [selectedPipeId, setSelectedPipeId] = useState<string>(
     activePipes[0]?.id || ''
   );
+  const [direction, setDirection] =
+    useState<CalculationDirection>('weight_to_length');
   const [method, setMethod] = useState<MeasurementMethod>('direct');
   const [unit, setUnit] = useState<WeightUnit>('g');
   const [precision, setPrecision] = useState<number>(defaultPrecision);
@@ -76,12 +81,16 @@ export function CopperCalculator({
   const [tareWeight, setTareWeight] = useState('');
   const [beforeWeight, setBeforeWeight] = useState('');
   const [afterWeight, setAfterWeight] = useState('');
+  const [lengthFt, setLengthFt] = useState('');
 
   // Add Pipe Model Modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [newPipeCode, setNewPipeCode] = useState('');
   const [newPipeName, setNewPipeName] = useState('');
   const [newMaterialType, setNewMaterialType] = useState('');
+  const [newPackageName, setNewPackageName] = useState('');
+  const [newInitialWeight, setNewInitialWeight] = useState('');
+  const [newInitialLengthFt, setNewInitialLengthFt] = useState('');
   const [calInputMode, setCalInputMode] = useState<'direct' | 'sample'>('direct');
   const [calUnit, setCalUnit] = useState<'g' | 'kg'>('g');
   const [calValue, setCalValue] = useState('');
@@ -120,12 +129,16 @@ export function CopperCalculator({
   }, [calInputMode, calUnit, calValue, sampleWeight, sampleLengthFt]);
 
   const hasAnyInput =
-    method === 'direct'
-      ? grossWeight.trim() !== ''
-      : beforeWeight.trim() !== '' && afterWeight.trim() !== '';
+    direction === 'length_to_weight'
+      ? lengthFt.trim() !== ''
+      : method === 'direct'
+        ? grossWeight.trim() !== ''
+        : beforeWeight.trim() !== '' && afterWeight.trim() !== '';
 
   const outcome = useMemo(() => {
-    if (!activeCalibration || !hasAnyInput) return null;
+    if (direction !== 'weight_to_length' || !activeCalibration || !hasAnyInput) {
+      return null;
+    }
     return calculateCopperLength({
       method,
       unit,
@@ -137,6 +150,7 @@ export function CopperCalculator({
       displayPrecision: precision,
     });
   }, [
+    direction,
     activeCalibration,
     hasAnyInput,
     method,
@@ -148,28 +162,151 @@ export function CopperCalculator({
     precision,
   ]);
 
+  const weightOutcome = useMemo(() => {
+    if (direction !== 'length_to_weight' || !activeCalibration || !hasAnyInput) {
+      return null;
+    }
+    return calculateCopperWeight({
+      gramsPerFoot: activeCalibration.grams_per_foot,
+      lengthFt,
+      displayPrecision: precision,
+    });
+  }, [direction, activeCalibration, hasAnyInput, lengthFt, precision]);
+
+  const canContinueToIssue =
+    direction === 'weight_to_length'
+      ? Boolean(outcome && outcome.ok)
+      : Boolean(weightOutcome && weightOutcome.ok);
+
   function handleReset() {
     setGrossWeight('');
     setTareWeight('');
     setBeforeWeight('');
     setAfterWeight('');
+    setLengthFt('');
+  }
+
+  function handleDirectWeightChange(val: string) {
+    setGrossWeight(val);
+    if (!activeCalibration || !val.trim()) {
+      if (!val.trim()) setLengthFt('');
+      return;
+    }
+    try {
+      const grossRaw = new Decimal(val.trim());
+      const tareRaw = tareWeight.trim() ? new Decimal(tareWeight.trim()) : new Decimal(0);
+      const cal = new Decimal(activeCalibration.grams_per_foot);
+      if (grossRaw.isFinite() && tareRaw.isFinite() && cal.gt(0)) {
+        const netG = (unit === 'kg' ? grossRaw.minus(tareRaw).times(1000) : grossRaw.minus(tareRaw));
+        if (netG.gt(0)) {
+          setLengthFt(netG.div(cal).toDecimalPlaces(precision, Decimal.ROUND_HALF_UP).toString());
+        } else {
+          setLengthFt('');
+        }
+      }
+    } catch {
+      // ignore partial input
+    }
+  }
+
+  function handleDirectLengthChange(val: string) {
+    setLengthFt(val);
+    if (!activeCalibration || !val.trim()) {
+      if (!val.trim()) setGrossWeight('');
+      return;
+    }
+    try {
+      const len = new Decimal(val.trim());
+      const tareRaw = tareWeight.trim() ? new Decimal(tareWeight.trim()) : new Decimal(0);
+      const cal = new Decimal(activeCalibration.grams_per_foot);
+      if (len.isFinite() && len.gt(0) && tareRaw.isFinite() && cal.gt(0)) {
+        const netG = len.times(cal);
+        const netInUnit = unit === 'kg' ? netG.div(1000) : netG;
+        const grossInUnit = netInUnit.plus(tareRaw);
+        setGrossWeight(
+          grossInUnit
+            .toDecimalPlaces(unit === 'kg' ? Math.max(precision, 3) : precision, Decimal.ROUND_HALF_UP)
+            .toString()
+        );
+      } else {
+        setGrossWeight('');
+      }
+    } catch {
+      // ignore partial input
+    }
+  }
+
+  function handleNewInitialWeightChange(val: string) {
+    setNewInitialWeight(val);
+    if (!computedNewGPerFt || !val.trim()) {
+      if (!val.trim()) setNewInitialLengthFt('');
+      return;
+    }
+    try {
+      const w = new Decimal(val.trim());
+      const wG = calUnit === 'kg' ? w.times(1000) : w;
+      const cal = new Decimal(computedNewGPerFt);
+      if (wG.isFinite() && wG.gte(0) && cal.gt(0)) {
+        setNewInitialLengthFt(wG.div(cal).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+      }
+    } catch {
+      // ignore partial input
+    }
+  }
+
+  function handleNewInitialLengthChange(val: string) {
+    setNewInitialLengthFt(val);
+    if (!computedNewGPerFt || !val.trim()) {
+      if (!val.trim()) setNewInitialWeight('');
+      return;
+    }
+    try {
+      const l = new Decimal(val.trim());
+      const cal = new Decimal(computedNewGPerFt);
+      if (l.isFinite() && l.gte(0) && cal.gt(0)) {
+        const wG = l.times(cal);
+        const wInUnit = calUnit === 'kg' ? wG.div(1000) : wG;
+        setNewInitialWeight(
+          wInUnit.toDecimalPlaces(calUnit === 'kg' ? 3 : 2, Decimal.ROUND_HALF_UP).toString()
+        );
+      }
+    } catch {
+      // ignore partial input
+    }
   }
 
   function handleContinueToIssue() {
-    if (!selectedPipe || !outcome || !outcome.ok) return;
+    if (!selectedPipe) return;
+    if (direction === 'weight_to_length') {
+      if (!outcome || !outcome.ok) return;
+      const params = new URLSearchParams({
+        type: 'issue',
+        pipeId: selectedPipe.id,
+        method,
+        unit,
+      });
+      if (method === 'direct') {
+        params.set('gross', grossWeight);
+        if (tareWeight) params.set('tare', tareWeight);
+      } else {
+        params.set('before', beforeWeight);
+        params.set('after', afterWeight);
+      }
+      router.push(`/transactions?${params.toString()}`);
+      return;
+    }
+
+    if (!weightOutcome || !weightOutcome.ok) return;
     const params = new URLSearchParams({
       type: 'issue',
       pipeId: selectedPipe.id,
-      method,
+      method: 'direct',
       unit,
+      gross:
+        unit === 'kg'
+          ? weightOutcome.data.netWeightKg
+          : weightOutcome.data.netWeightG,
     });
-    if (method === 'direct') {
-      params.set('gross', grossWeight);
-      if (tareWeight) params.set('tare', tareWeight);
-    } else {
-      params.set('before', beforeWeight);
-      params.set('after', afterWeight);
-    }
     router.push(`/transactions?${params.toString()}`);
   }
 
@@ -188,11 +325,21 @@ export function CopperCalculator({
 
     setPipeSaving(true);
 
+    const initWeightG = newInitialWeight.trim()
+      ? calUnit === 'kg'
+        ? new Decimal(newInitialWeight.trim()).times(1000).toString()
+        : newInitialWeight.trim()
+      : undefined;
+    const initLenFt = newInitialLengthFt.trim() || undefined;
+
     if (supabaseReady) {
       const pipeRes = await createPipeSpecificationAction({
         pipe_code: newPipeCode.trim(),
         pipe_name: newPipeName.trim(),
         material_type: newMaterialType.trim() || undefined,
+        package_name: newPackageName.trim() || undefined,
+        initial_weight_g: initWeightG,
+        initial_length_ft: initLenFt,
         status: 'active',
       });
       if (!pipeRes.ok) {
@@ -225,6 +372,10 @@ export function CopperCalculator({
       const newEntry: PipeWithActiveCalibration = {
         ...pipeRes.data,
         active_calibration: calRes.data,
+        used_weight_g: '0.0000',
+        used_length_ft: '0.0000',
+        remaining_weight_g: pipeRes.data.initial_weight_g,
+        remaining_length_ft: pipeRes.data.initial_length_ft,
       };
       setPipeList((prev) => [...prev, newEntry]);
       setSelectedPipeId(newEntry.id);
@@ -236,6 +387,9 @@ export function CopperCalculator({
         id: tempPipeId,
         pipe_code: newPipeCode.trim().toUpperCase(),
         pipe_name: newPipeName.trim(),
+        package_name: newPackageName.trim() || null,
+        initial_weight_g: initWeightG || null,
+        initial_length_ft: initLenFt || null,
         outside_diameter_mm: null,
         wall_thickness_mm: null,
         material_type: newMaterialType.trim() || null,
@@ -245,6 +399,10 @@ export function CopperCalculator({
         created_by: null,
         created_at: now,
         updated_at: now,
+        used_weight_g: '0.0000',
+        used_length_ft: '0.0000',
+        remaining_weight_g: initWeightG || null,
+        remaining_length_ft: initLenFt || null,
         active_calibration: {
           id: crypto.randomUUID(),
           pipe_specification_id: tempPipeId,
@@ -269,6 +427,9 @@ export function CopperCalculator({
     setNewPipeCode('');
     setNewPipeName('');
     setNewMaterialType('');
+    setNewPackageName('');
+    setNewInitialWeight('');
+    setNewInitialLengthFt('');
     setCalValue('');
     setSampleWeight('');
     setSampleLengthFt('');
@@ -292,7 +453,7 @@ export function CopperCalculator({
               <div>
                 <CardTitle>Material Calculator</CardTitle>
                 <CardDescription>
-                  Select a material model and enter measured weight for instant length calculation
+                  Calculate length from weight or weight from length for any calibrated material model
                 </CardDescription>
               </div>
             </div>
@@ -389,6 +550,7 @@ export function CopperCalculator({
                     {activePipes.map((pipe) => (
                       <option key={pipe.id} value={pipe.id}>
                         {pipe.pipe_code} — {pipe.pipe_name}
+                        {pipe.package_name ? ` [${pipe.package_name}]` : ''}
                         {pipe.active_calibration
                           ? ` (${Number(pipe.active_calibration.grams_per_foot).toFixed(2)} g/ft · ${(
                               Number(pipe.active_calibration.grams_per_foot) / 1000
@@ -398,48 +560,115 @@ export function CopperCalculator({
                     ))}
                   </Select>
                 )}
+
+                {selectedPipe &&
+                  (selectedPipe.package_name ||
+                    selectedPipe.remaining_weight_g != null ||
+                    selectedPipe.remaining_length_ft != null) && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono pt-1">
+                      {selectedPipe.package_name && (
+                        <Badge variant="default">Pkg: {selectedPipe.package_name}</Badge>
+                      )}
+                      {(selectedPipe.remaining_length_ft != null ||
+                        selectedPipe.remaining_weight_g != null) && (
+                        <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-emerald-800">
+                          Remaining Stock:{' '}
+                          <strong>
+                            {selectedPipe.remaining_length_ft != null
+                              ? `${Number(selectedPipe.remaining_length_ft).toFixed(2)} ft`
+                              : '—'}
+                          </strong>
+                          {' / '}
+                          <strong>
+                            {selectedPipe.remaining_weight_g != null
+                              ? `${Number(selectedPipe.remaining_weight_g).toFixed(1)} g`
+                              : '—'}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
+              </div>
+
+              {/* Calculation Direction Switcher */}
+              <div className="space-y-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-[#B85D32]" />
+                  2. Calculation Mode
+                </span>
+                <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
+                  {(
+                    [
+                      { id: 'weight_to_length', label: 'Weight → Length' },
+                      { id: 'length_to_weight', label: 'Length → Weight' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setDirection(item.id)}
+                      className={cn(
+                        'relative rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer',
+                        direction === item.id
+                          ? 'text-slate-900'
+                          : 'text-slate-600 hover:text-slate-900'
+                      )}
+                    >
+                      {direction === item.id && (
+                        <motion.span
+                          layoutId="calc-direction-pill"
+                          transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                          className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                        />
+                      )}
+                      <span className="relative z-10">{item.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Method & Unit Switchers */}
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <span className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                    2. Weighing Method
-                  </span>
-                  <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
-                    {(
-                      [
-                        { id: 'direct', label: 'Direct Weight' },
-                        { id: 'before_after', label: 'Before / After' },
-                      ] as const
-                    ).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setMethod(item.id)}
-                        className={cn(
-                          'relative rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer',
-                          method === item.id
-                            ? 'text-slate-900'
-                            : 'text-slate-600 hover:text-slate-900'
-                        )}
-                      >
-                        {method === item.id && (
-                          <motion.span
-                            layoutId="calc-method-pill"
-                            transition={{ type: 'spring', stiffness: 450, damping: 35 }}
-                            className="absolute inset-0 rounded-lg bg-white shadow-xs"
-                          />
-                        )}
-                        <span className="relative z-10">{item.label}</span>
-                      </button>
-                    ))}
+              <div className={cn('grid gap-4', direction === 'weight_to_length' ? 'sm:grid-cols-2' : 'grid-cols-1')}>
+                {direction === 'weight_to_length' && (
+                  <div className="space-y-2">
+                    <span className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                      3. Weighing Method
+                    </span>
+                    <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
+                      {(
+                        [
+                          { id: 'direct', label: 'Direct Weight' },
+                          { id: 'before_after', label: 'Before / After' },
+                        ] as const
+                      ).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setMethod(item.id)}
+                          className={cn(
+                            'relative rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer',
+                            method === item.id
+                              ? 'text-slate-900'
+                              : 'text-slate-600 hover:text-slate-900'
+                          )}
+                        >
+                          {method === item.id && (
+                            <motion.span
+                              layoutId="calc-method-pill"
+                              transition={{ type: 'spring', stiffness: 450, damping: 35 }}
+                              className="absolute inset-0 rounded-lg bg-white shadow-xs"
+                            />
+                          )}
+                          <span className="relative z-10">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-2">
                   <span className="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                    3. Scale Unit
+                    {direction === 'weight_to_length' ? '4. Scale Unit' : '3. Output Weight Unit'}
                   </span>
                   <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
                     {(
@@ -473,35 +702,83 @@ export function CopperCalculator({
                 </div>
               </div>
 
-              {/* Weight Inputs */}
+              {/* Weight or Length Inputs */}
               <AnimatePresence mode="wait">
-                {method === 'direct' ? (
+                {direction === 'length_to_weight' ? (
+                  <motion.div
+                    key="length-to-weight-input"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.16 }}
+                    className="space-y-1.5"
+                  >
+                    <label
+                      htmlFor="length-ft-input"
+                      className="text-xs font-semibold text-slate-700"
+                    >
+                      Material Length (ft)
+                    </label>
+                    <Input
+                      id="length-ft-input"
+                      type="number"
+                      step="any"
+                      min="0"
+                      inputMode="decimal"
+                      placeholder="e.g. 25"
+                      value={lengthFt}
+                      onChange={(e) => setLengthFt(e.target.value)}
+                      className="font-mono text-base font-semibold"
+                    />
+                  </motion.div>
+                ) : method === 'direct' ? (
                   <motion.div
                     key="direct-inputs"
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.16 }}
-                    className="grid sm:grid-cols-2 gap-4"
+                    className="space-y-3"
                   >
-                    <div className="space-y-1.5">
-                      <label
-                        htmlFor="gross-weight-input"
-                        className="text-xs font-semibold text-slate-700"
-                      >
-                        Measured Gross Weight ({unit})
-                      </label>
-                      <Input
-                        id="gross-weight-input"
-                        type="number"
-                        step="any"
-                        min="0"
-                        inputMode="decimal"
-                        placeholder={unit === 'g' ? 'e.g. 2500' : 'e.g. 2.50'}
-                        value={grossWeight}
-                        onChange={(e) => setGrossWeight(e.target.value)}
-                        className="font-mono text-base font-semibold"
-                      />
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="gross-weight-input"
+                          className="text-xs font-semibold text-slate-700"
+                        >
+                          Measured Gross Weight ({unit})
+                        </label>
+                        <Input
+                          id="gross-weight-input"
+                          type="number"
+                          step="any"
+                          min="0"
+                          inputMode="decimal"
+                          placeholder={unit === 'g' ? 'e.g. 2500' : 'e.g. 2.50'}
+                          value={grossWeight}
+                          onChange={(e) => handleDirectWeightChange(e.target.value)}
+                          className="font-mono text-base font-semibold"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="direct-length-ft-input"
+                          className="text-xs font-semibold text-slate-700"
+                        >
+                          Length (ft) — Auto-calculates Weight
+                        </label>
+                        <Input
+                          id="direct-length-ft-input"
+                          type="number"
+                          step="any"
+                          min="0"
+                          inputMode="decimal"
+                          placeholder="e.g. 25"
+                          value={lengthFt}
+                          onChange={(e) => handleDirectLengthChange(e.target.value)}
+                          className="font-mono text-base font-semibold"
+                        />
+                      </div>
                     </div>
                     <div className="space-y-1.5">
                       <label
@@ -598,7 +875,7 @@ export function CopperCalculator({
                   <Button
                     type="button"
                     variant="primary"
-                    disabled={!outcome || !outcome.ok}
+                    disabled={!canContinueToIssue}
                     onClick={handleContinueToIssue}
                   >
                     Continue to Save Issue
@@ -614,7 +891,11 @@ export function CopperCalculator({
                 <div>
                   <div className="flex items-center justify-between gap-2 pb-4 border-b border-white/10">
                     <span className="text-xs font-bold uppercase tracking-widest text-[#E38B5B] flex items-center gap-1.5">
-                      <Ruler className="h-3.5 w-3.5" />
+                      {direction === 'weight_to_length' ? (
+                        <Ruler className="h-3.5 w-3.5" />
+                      ) : (
+                        <Scale className="h-3.5 w-3.5" />
+                      )}
                       Calculated Output
                     </span>
                     <span className="text-[11px] font-medium text-slate-400">
@@ -622,16 +903,84 @@ export function CopperCalculator({
                     </span>
                   </div>
 
-                  {outcome && !outcome.ok ? (
+                  {direction === 'weight_to_length' ? (
+                    outcome && !outcome.ok ? (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.98 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        className="mt-6 rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-200 flex items-start gap-2.5"
+                      >
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-300" />
+                        <span>{outcome.error}</span>
+                      </motion.div>
+                    ) : outcome && outcome.ok ? (
+                      <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        className="mt-5 space-y-5"
+                      >
+                        <div>
+                          <p className="text-xs font-medium text-slate-400">
+                            Calculated Copper Length
+                          </p>
+                          <div className="mt-1 flex items-baseline gap-2">
+                            <AnimatedNumber
+                              value={Number(outcome.data.calculatedLengthFt)}
+                              decimals={precision}
+                              className="font-mono text-4xl sm:text-5xl font-bold tracking-tight text-white tabular-nums"
+                            />
+                            <span className="text-lg font-semibold text-[#E38B5B]">ft</span>
+                          </div>
+                          <p className="mt-1.5 font-mono text-sm text-slate-300">
+                            ≈ {outcome.data.feetInches.formatted}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/10 text-xs">
+                          <div className="rounded-xl bg-white/5 p-3">
+                            <p className="text-slate-400">Net Copper Weight</p>
+                            <p className="mt-1 font-mono text-sm font-semibold text-white">
+                              {Number(outcome.data.netWeightG).toLocaleString('en-IN', {
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              g
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-400">
+                              ({Number(outcome.data.netWeightKg).toFixed(4)} kg)
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white/5 p-3">
+                            <p className="text-slate-400">Calibration Used</p>
+                            <p className="mt-1 font-mono text-sm font-semibold text-white">
+                              {Number(outcome.data.gramsPerFoot).toFixed(2)} g/ft
+                            </p>
+                            <p className="text-[11px] text-emerald-300 flex items-center gap-1 mt-0.5">
+                              <CheckCircle2 className="h-3 w-3" /> Verified
+                            </p>
+                          </div>
+                        </div>
+                      </motion.div>
+                    ) : (
+                      <div className="py-10 text-center space-y-2">
+                        <p className="font-mono text-3xl font-bold text-slate-600 tabular-nums">
+                          0.00 <span className="text-base">ft</span>
+                        </p>
+                        <p className="text-xs text-slate-400 max-w-xs mx-auto">
+                          Select a calibrated material model and enter weight readings to see the
+                          live calculated length.
+                        </p>
+                      </div>
+                    )
+                  ) : weightOutcome && !weightOutcome.ok ? (
                     <motion.div
                       initial={{ opacity: 0, scale: 0.98 }}
                       animate={{ opacity: 1, scale: 1 }}
                       className="mt-6 rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-200 flex items-start gap-2.5"
                     >
                       <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-300" />
-                      <span>{outcome.error}</span>
+                      <span>{weightOutcome.error}</span>
                     </motion.div>
-                  ) : outcome && outcome.ok ? (
+                  ) : weightOutcome && weightOutcome.ok ? (
                     <motion.div
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
@@ -639,38 +988,46 @@ export function CopperCalculator({
                     >
                       <div>
                         <p className="text-xs font-medium text-slate-400">
-                          Calculated Copper Length
+                          Calculated Material Weight
                         </p>
                         <div className="mt-1 flex items-baseline gap-2">
                           <AnimatedNumber
-                            value={Number(outcome.data.calculatedLengthFt)}
-                            decimals={precision}
+                            value={
+                              unit === 'kg'
+                                ? Number(weightOutcome.data.netWeightKg)
+                                : Number(weightOutcome.data.netWeightG)
+                            }
+                            decimals={unit === 'kg' ? Math.max(precision, 3) : precision}
                             className="font-mono text-4xl sm:text-5xl font-bold tracking-tight text-white tabular-nums"
                           />
-                          <span className="text-lg font-semibold text-[#E38B5B]">ft</span>
+                          <span className="text-lg font-semibold text-[#E38B5B]">
+                            {unit}
+                          </span>
                         </div>
                         <p className="mt-1.5 font-mono text-sm text-slate-300">
-                          ≈ {outcome.data.feetInches.formatted}
+                          ≈{' '}
+                          {unit === 'kg'
+                            ? `${Number(weightOutcome.data.netWeightG).toLocaleString('en-IN', {
+                                maximumFractionDigits: 2,
+                              })} g`
+                            : `${Number(weightOutcome.data.netWeightKg).toFixed(4)} kg`}
                         </p>
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 pt-4 border-t border-white/10 text-xs">
                         <div className="rounded-xl bg-white/5 p-3">
-                          <p className="text-slate-400">Net Copper Weight</p>
+                          <p className="text-slate-400">Input Length</p>
                           <p className="mt-1 font-mono text-sm font-semibold text-white">
-                            {Number(outcome.data.netWeightG).toLocaleString('en-IN', {
-                              maximumFractionDigits: 2,
-                            })}{' '}
-                            g
+                            {weightOutcome.data.formattedLengthFt} ft
                           </p>
                           <p className="font-mono text-[11px] text-slate-400">
-                            ({Number(outcome.data.netWeightKg).toFixed(4)} kg)
+                            ({weightOutcome.data.feetInches.formatted})
                           </p>
                         </div>
                         <div className="rounded-xl bg-white/5 p-3">
                           <p className="text-slate-400">Calibration Used</p>
                           <p className="mt-1 font-mono text-sm font-semibold text-white">
-                            {Number(outcome.data.gramsPerFoot).toFixed(2)} g/ft
+                            {Number(weightOutcome.data.gramsPerFoot).toFixed(2)} g/ft
                           </p>
                           <p className="text-[11px] text-emerald-300 flex items-center gap-1 mt-0.5">
                             <CheckCircle2 className="h-3 w-3" /> Verified
@@ -681,19 +1038,20 @@ export function CopperCalculator({
                   ) : (
                     <div className="py-10 text-center space-y-2">
                       <p className="font-mono text-3xl font-bold text-slate-600 tabular-nums">
-                        0.00 <span className="text-base">ft</span>
+                        0.00 <span className="text-base">{unit}</span>
                       </p>
                       <p className="text-xs text-slate-400 max-w-xs mx-auto">
-                        Select a calibrated material model and enter weight readings to see the
-                        live calculated length.
+                        Select a calibrated material model and enter length in feet to see the
+                        live calculated weight.
                       </p>
                     </div>
                   )}
                 </div>
 
                 <p className="mt-6 pt-3 border-t border-white/10 text-[11px] leading-relaxed text-slate-400">
-                  Weight-derived calculated length based on active calibration — not a direct
-                  physical tape measurement.
+                  {direction === 'weight_to_length'
+                    ? 'Weight-derived calculated length based on active calibration — not a direct physical tape measurement.'
+                    : 'Length-derived calculated weight based on active calibration — actual roll weight may vary slightly by tolerance.'}
                 </p>
               </div>
             </div>
@@ -775,6 +1133,47 @@ export function CopperCalculator({
                     placeholder="e.g. Copper Pipe, PVC"
                     value={newMaterialType}
                     onChange={(e) => setNewMaterialType(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Package Name
+                  </label>
+                  <Input
+                    placeholder="e.g. Roll A / Box 1"
+                    value={newPackageName}
+                    onChange={(e) => setNewPackageName(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Initial Weight ({calUnit})
+                  </label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder={calUnit === 'g' ? 'e.g. 5000' : 'e.g. 5'}
+                    value={newInitialWeight}
+                    onChange={(e) => handleNewInitialWeightChange(e.target.value)}
+                    className="font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Initial Length (ft)
+                  </label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="e.g. 50"
+                    value={newInitialLengthFt}
+                    onChange={(e) => handleNewInitialLengthChange(e.target.value)}
+                    className="font-mono"
                   />
                 </div>
               </div>

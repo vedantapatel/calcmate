@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Decimal from 'decimal.js';
 import {
   calculateCopperLength,
+  calculateCopperWeight,
   calculateReturnFromIssue,
   calculateSampleGramsPerFoot,
   formatFeetAndInches,
@@ -174,5 +175,44 @@ describe('Copper Pipe Calculation Engine', () => {
     });
 
     expect(excessReturn.ok).toBe(false);
+  });
+
+  it('calculates weight from length accurately in both grams and kilograms', () => {
+    const res = calculateCopperWeight({
+      gramsPerFoot: '125.5',
+      lengthFt: '20',
+      displayPrecision: 2,
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.data.netWeightG).toBe('2510.0000');
+    expect(res.data.netWeightKg).toBe('2.5100');
+    expect(res.data.formattedWeightG).toBe('2510.00');
+    expect(res.data.formattedWeightKg).toBe('2.510');
+    expect(res.data.feetInches.formatted).toBe('20 ft 0.0 in');
+  });
+
+  it('rejects invalid or non-positive length and calibration in weight calculation', () => {
+    expect(
+      calculateCopperWeight({
+        gramsPerFoot: '0',
+        lengthFt: '10',
+      }).ok
+    ).toBe(false);
+
+    expect(
+      calculateCopperWeight({
+        gramsPerFoot: '100',
+        lengthFt: '0',
+      }).ok
+    ).toBe(false);
+
+    expect(
+      calculateCopperWeight({
+        gramsPerFoot: '100',
+        lengthFt: '-5',
+      }).ok
+    ).toBe(false);
   });
 });

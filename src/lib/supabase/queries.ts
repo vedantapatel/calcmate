@@ -5,6 +5,8 @@ import type {
   Employee,
   IssueTransaction,
   IssueWithBalance,
+  MaterialRoll,
+  MaterialRollWithBalance,
   PipeCalibrationRevision,
   PipeSpecification,
   PipeWithActiveCalibration,
@@ -19,7 +21,14 @@ export async function getPipesWithActiveCalibration(): Promise<
   if (!isServerSupabaseConfigured()) return [];
   const supabase = await createClient();
 
-  const [{ data: pipes }, { data: revisions }] = await Promise.all([
+  const [
+    { data: pipes },
+    { data: revisions },
+    { data: rolls },
+    { data: issues },
+    { data: returns },
+    { data: settingsRow },
+  ] = await Promise.all([
     supabase
       .from('pipe_specifications')
       .select('*')
@@ -30,17 +39,137 @@ export async function getPipesWithActiveCalibration(): Promise<
       .select('*')
       .eq('is_active', true)
       .returns<PipeCalibrationRevision[]>(),
+    supabase
+      .from('material_rolls')
+      .select('*')
+      .order('created_at', { ascending: true })
+      .returns<MaterialRoll[]>(),
+    supabase
+      .from('issue_transactions')
+      .select('id, pipe_specification_id, roll_id, net_weight_g, calculated_length_ft')
+      .eq('status', 'posted'),
+    supabase
+      .from('return_transactions')
+      .select('issue_transaction_id, returned_weight_g, returned_length_ft')
+      .eq('status', 'posted'),
+    supabase
+      .from('app_settings')
+      .select('restock_returns_to_roll')
+      .limit(1)
+      .maybeSingle<{ restock_returns_to_roll?: boolean }>(),
   ]);
+
+  const restockReturnsToRoll = settingsRow?.restock_returns_to_roll ?? true;
 
   const revMap = new Map<string, PipeCalibrationRevision>();
   (revisions || []).forEach((rev) => {
     revMap.set(rev.pipe_specification_id, rev);
   });
 
-  return (pipes || []).map((pipe) => ({
-    ...pipe,
-    active_calibration: revMap.get(pipe.id) || null,
-  }));
+  const issueInfo = new Map<string, { pipeId: string; rollId: string | null }>();
+  const usedByPipe = new Map<string, { w: Decimal; l: Decimal }>();
+  const usedByRoll = new Map<string, { w: Decimal; l: Decimal }>();
+
+  for (const iss of issues || []) {
+    const rollId = (iss as { roll_id?: string | null }).roll_id || null;
+    issueInfo.set(iss.id, { pipeId: iss.pipe_specification_id, rollId });
+
+    const cur = usedByPipe.get(iss.pipe_specification_id) || {
+      w: new Decimal(0),
+      l: new Decimal(0),
+    };
+    usedByPipe.set(iss.pipe_specification_id, {
+      w: cur.w.plus(iss.net_weight_g),
+      l: cur.l.plus(iss.calculated_length_ft),
+    });
+
+    if (rollId) {
+      const rCur = usedByRoll.get(rollId) || {
+        w: new Decimal(0),
+        l: new Decimal(0),
+      };
+      usedByRoll.set(rollId, {
+        w: rCur.w.plus(iss.net_weight_g),
+        l: rCur.l.plus(iss.calculated_length_ft),
+      });
+    }
+  }
+
+  if (restockReturnsToRoll) {
+    for (const ret of returns || []) {
+      const info = issueInfo.get(ret.issue_transaction_id);
+      if (!info) continue;
+
+      const cur = usedByPipe.get(info.pipeId);
+      if (cur) {
+        usedByPipe.set(info.pipeId, {
+          w: Decimal.max(0, cur.w.minus(ret.returned_weight_g)),
+          l: Decimal.max(0, cur.l.minus(ret.returned_length_ft)),
+        });
+      }
+
+      if (info.rollId) {
+        const rCur = usedByRoll.get(info.rollId);
+        if (rCur) {
+          usedByRoll.set(info.rollId, {
+            w: Decimal.max(0, rCur.w.minus(ret.returned_weight_g)),
+            l: Decimal.max(0, rCur.l.minus(ret.returned_length_ft)),
+          });
+        }
+      }
+    }
+  }
+
+  const rollsByPipe = new Map<string, MaterialRollWithBalance[]>();
+  for (const roll of rolls || []) {
+    const used = usedByRoll.get(roll.id) || {
+      w: new Decimal(0),
+      l: new Decimal(0),
+    };
+    const remW =
+      roll.initial_weight_g !== null && roll.initial_weight_g !== undefined
+        ? Decimal.max(0, new Decimal(roll.initial_weight_g).minus(used.w)).toFixed(4)
+        : null;
+    const remL =
+      roll.initial_length_ft !== null && roll.initial_length_ft !== undefined
+        ? Decimal.max(0, new Decimal(roll.initial_length_ft).minus(used.l)).toFixed(4)
+        : null;
+
+    const list = rollsByPipe.get(roll.pipe_specification_id) || [];
+    list.push({
+      ...roll,
+      used_weight_g: used.w.toFixed(4),
+      used_length_ft: used.l.toFixed(4),
+      remaining_weight_g: remW,
+      remaining_length_ft: remL,
+    });
+    rollsByPipe.set(roll.pipe_specification_id, list);
+  }
+
+  return (pipes || []).map((pipe) => {
+    const used = usedByPipe.get(pipe.id) || {
+      w: new Decimal(0),
+      l: new Decimal(0),
+    };
+    const remW =
+      pipe.initial_weight_g !== null && pipe.initial_weight_g !== undefined
+        ? Decimal.max(0, new Decimal(pipe.initial_weight_g).minus(used.w)).toFixed(4)
+        : null;
+    const remL =
+      pipe.initial_length_ft !== null && pipe.initial_length_ft !== undefined
+        ? Decimal.max(0, new Decimal(pipe.initial_length_ft).minus(used.l)).toFixed(4)
+        : null;
+
+    return {
+      ...pipe,
+      active_calibration: revMap.get(pipe.id) || null,
+      rolls: rollsByPipe.get(pipe.id) || [],
+      used_weight_g: used.w.toFixed(4),
+      used_length_ft: used.l.toFixed(4),
+      remaining_weight_g: remW,
+      remaining_length_ft: remL,
+    };
+  });
 }
 
 export async function getAllSites(): Promise<Site[]> {
@@ -232,18 +361,14 @@ export async function getDashboardStats() {
 export async function getAllUserProfiles(
   organizationId?: string | null
 ): Promise<UserProfile[]> {
-  if (!isServerSupabaseConfigured()) return [];
+  if (!isServerSupabaseConfigured() || !organizationId) return [];
   const supabase = await createClient();
-  let query = supabase
+  const { data } = await supabase
     .from('user_profiles')
     .select('*')
-    .order('created_at', { ascending: true });
-
-  if (organizationId) {
-    query = query.eq('organization_id', organizationId);
-  }
-
-  const { data } = await query.returns<UserProfile[]>();
+    .eq('organization_id', organizationId)
+    .order('created_at', { ascending: true })
+    .returns<UserProfile[]>();
   return data || [];
 }
 

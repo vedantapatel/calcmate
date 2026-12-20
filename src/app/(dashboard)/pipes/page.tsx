@@ -1,6 +1,7 @@
 import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
+import { getPipesWithActiveCalibration } from '@/lib/supabase/queries';
 import { createClient } from '@/lib/supabase/server';
-import type { PipeCalibrationRevision, PipeSpecification } from '@/lib/supabase/types';
+import type { PipeCalibrationRevision } from '@/lib/supabase/types';
 import { PipesClient } from '@/components/pipes/pipes-client';
 import { FadeInSlide } from '@/components/ui/motion-primitives';
 
@@ -8,12 +9,8 @@ export default async function PipesPage() {
   const ctx = await requireAuth(['admin']);
   const supabase = await createClient();
 
-  const [{ data: pipes }, { data: revisions }] = await Promise.all([
-    supabase
-      .from('pipe_specifications')
-      .select('*')
-      .order('pipe_code', { ascending: true })
-      .returns<PipeSpecification[]>(),
+  const [pipesWithStock, { data: revisions }] = await Promise.all([
+    getPipesWithActiveCalibration(),
     supabase
       .from('pipe_calibration_revisions')
       .select('*')
@@ -29,14 +26,14 @@ export default async function PipesPage() {
             Material Specifications &amp; Calibrations
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Manage material types and immutable grams-per-foot calibration revisions
+            Manage material types, package stock, and immutable grams-per-foot calibration revisions
           </p>
         </div>
       </FadeInSlide>
 
       <FadeInSlide delay={0.05}>
         <PipesClient
-          initialPipes={pipes || []}
+          initialPipes={pipesWithStock}
           initialRevisions={revisions || []}
           timezone={ctx.settings.timezone || DEFAULT_APP_SETTINGS.timezone}
         />
