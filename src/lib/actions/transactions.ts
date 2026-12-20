@@ -8,6 +8,7 @@ import {
   employeeReturnRequestSchema,
   issueTransactionSchema,
   returnTransactionSchema,
+  updateIssueEntrySchema,
 } from '@/lib/validations/schemas';
 import type {
   EmployeeReturnRequest,
@@ -57,6 +58,27 @@ export async function createIssueTransactionAction(
 
     if (!calcResult.ok) {
       return { ok: false, error: calcResult.error };
+    }
+
+    if (!input.roll_id) {
+      const [{ data: settingsReq }, { data: pipeRolls }] = await Promise.all([
+        supabase
+          .from('app_settings')
+          .select('require_roll_selection')
+          .limit(1)
+          .maybeSingle<{ require_roll_selection?: boolean }>(),
+        supabase
+          .from('material_rolls')
+          .select('id')
+          .eq('pipe_specification_id', input.pipe_specification_id)
+          .limit(1),
+      ]);
+      if (settingsReq?.require_roll_selection && (pipeRolls?.length || 0) > 0) {
+        return {
+          ok: false,
+          error: 'Selecting a roll is compulsory for this material.',
+        };
+      }
     }
 
     let resolvedRoll: { id: string; roll_name: string } | null = null;
@@ -556,6 +578,233 @@ export async function reviewEmployeeReturnRequestAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to review return request',
+    };
+  }
+}
+
+export async function updateIssueEntryAction(
+  raw: unknown
+): Promise<ActionResult<IssueTransaction>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const parsed = updateIssueEntrySchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid entry data',
+      };
+    }
+
+    const input = parsed.data;
+    const supabase = await createClient();
+
+    const { data: before } = await supabase
+      .from('issue_transactions')
+      .select('*')
+      .eq('id', input.issue_id)
+      .single<IssueTransaction>();
+
+    if (!before) {
+      return { ok: false, error: 'Entry not found.' };
+    }
+    if (before.status === 'reversed') {
+      return { ok: false, error: 'Reversed entries cannot be edited.' };
+    }
+
+    const [{ data: emp }, { data: pipe }, { data: cal }, { data: postedReturns }] =
+      await Promise.all([
+        supabase
+          .from('employees')
+          .select('id, full_name')
+          .eq('id', input.employee_id)
+          .single<{ id: string; full_name: string }>(),
+        supabase
+          .from('pipe_specifications')
+          .select('id, pipe_code, pipe_name')
+          .eq('id', input.pipe_specification_id)
+          .single<{ id: string; pipe_code: string; pipe_name: string }>(),
+        supabase
+          .from('pipe_calibration_revisions')
+          .select('id, grams_per_foot')
+          .eq('pipe_specification_id', input.pipe_specification_id)
+          .eq('is_active', true)
+          .single<{ id: string; grams_per_foot: string }>(),
+        supabase
+          .from('return_transactions')
+          .select('returned_weight_g')
+          .eq('issue_transaction_id', input.issue_id)
+          .eq('status', 'posted'),
+      ]);
+
+    if (!emp) return { ok: false, error: 'Employee not found.' };
+    if (!pipe) return { ok: false, error: 'Material specification not found.' };
+    if (!cal) {
+      return {
+        ok: false,
+        error: 'No active calibration exists for the selected material.',
+      };
+    }
+
+    const calcResult = calculateCopperLength({
+      method: 'direct',
+      unit: input.original_input_unit,
+      gramsPerFoot: cal.grams_per_foot,
+      grossWeight: input.gross_weight,
+      tareWeight: input.tare_weight || '0',
+    });
+
+    if (!calcResult.ok) {
+      return { ok: false, error: calcResult.error };
+    }
+
+    let alreadyReturnedG = new Decimal(0);
+    for (const r of postedReturns || []) {
+      alreadyReturnedG = alreadyReturnedG.plus(r.returned_weight_g);
+    }
+
+    const newNetG = new Decimal(calcResult.data.netWeightG);
+    if (newNetG.lt(alreadyReturnedG)) {
+      return {
+        ok: false,
+        error: `New weight (${newNetG.toFixed(2)} g) cannot be less than already returned weight (${alreadyReturnedG.toFixed(2)} g).`,
+      };
+    }
+
+    let resolvedRoll: { id: string; roll_name: string } | null = null;
+    if (input.roll_id) {
+      const [{ data: roll }, { data: rollIssues }, { data: settingsRow }] =
+        await Promise.all([
+          supabase
+            .from('material_rolls')
+            .select('id, roll_name, initial_weight_g, initial_length_ft')
+            .eq('id', input.roll_id)
+            .single<{
+              id: string;
+              roll_name: string;
+              initial_weight_g: string | null;
+              initial_length_ft: string | null;
+            }>(),
+          supabase
+            .from('issue_transactions')
+            .select('id, net_weight_g, calculated_length_ft')
+            .eq('roll_id', input.roll_id)
+            .eq('status', 'posted')
+            .neq('id', input.issue_id),
+          supabase
+            .from('app_settings')
+            .select('restock_returns_to_roll')
+            .limit(1)
+            .maybeSingle<{ restock_returns_to_roll?: boolean }>(),
+        ]);
+
+      if (!roll) {
+        return { ok: false, error: 'Selected roll not found.' };
+      }
+      resolvedRoll = { id: roll.id, roll_name: roll.roll_name };
+
+      let usedW = new Decimal(0);
+      let usedL = new Decimal(0);
+      const issueIds: string[] = [];
+      for (const iss of rollIssues || []) {
+        issueIds.push(iss.id);
+        usedW = usedW.plus(iss.net_weight_g);
+        usedL = usedL.plus(iss.calculated_length_ft);
+      }
+
+      const restockReturns = settingsRow?.restock_returns_to_roll ?? true;
+      if (restockReturns && issueIds.length > 0) {
+        const { data: rollReturns } = await supabase
+          .from('return_transactions')
+          .select('returned_weight_g, returned_length_ft')
+          .in('issue_transaction_id', issueIds)
+          .eq('status', 'posted');
+
+        for (const ret of rollReturns || []) {
+          usedW = Decimal.max(0, usedW.minus(ret.returned_weight_g));
+          usedL = Decimal.max(0, usedL.minus(ret.returned_length_ft));
+        }
+      }
+
+      if (roll.initial_weight_g !== null && roll.initial_weight_g !== undefined) {
+        const remW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
+        if (newNetG.gt(remW)) {
+          return {
+            ok: false,
+            error: `Updated weight (${newNetG.toFixed(2)} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
+          };
+        }
+      } else if (
+        roll.initial_length_ft !== null &&
+        roll.initial_length_ft !== undefined
+      ) {
+        const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
+        if (new Decimal(calcResult.data.calculatedLengthFt).gt(remL)) {
+          return {
+            ok: false,
+            error: `Updated length (${calcResult.data.calculatedLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
+          };
+        }
+      }
+    }
+
+    const { data: updated, error } = await supabase
+      .from('issue_transactions')
+      .update({
+        employee_id: emp.id,
+        employee_name_snapshot: emp.full_name,
+        pipe_specification_id: pipe.id,
+        pipe_code_snapshot: pipe.pipe_code,
+        pipe_name_snapshot: pipe.pipe_name,
+        calibration_revision_id: cal.id,
+        grams_per_foot_snapshot: cal.grams_per_foot,
+        roll_id: resolvedRoll ? resolvedRoll.id : null,
+        roll_name_snapshot: resolvedRoll ? resolvedRoll.roll_name : null,
+        site_name: input.site_name,
+        measurement_method: 'direct',
+        original_input_unit: input.original_input_unit,
+        gross_weight_g: calcResult.data.grossWeightG,
+        tare_weight_g: calcResult.data.tareWeightG,
+        before_weight_g: null,
+        after_weight_g: null,
+        net_weight_g: calcResult.data.netWeightG,
+        calculated_length_ft: calcResult.data.calculatedLengthFt,
+        job_reference: input.job_reference || null,
+        notes: input.notes || null,
+      })
+      .eq('id', input.issue_id)
+      .select()
+      .single<IssueTransaction>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: 'issue_entry.updated',
+      entity_type: 'issue_transaction',
+      entity_id: input.issue_id,
+      before_values: before,
+      after_values: updated,
+      organization_id: ctx.profile.organization_id,
+    });
+
+    revalidatePath('/');
+    revalidatePath('/sites');
+    revalidatePath('/transactions');
+    revalidatePath('/history');
+    revalidatePath('/pipes');
+    revalidatePath('/reports');
+    revalidatePath('/employees');
+    revalidatePath(`/employees/${before.employee_id}`);
+    revalidatePath(`/employees/${emp.id}`);
+    revalidatePath('/audit-logs');
+    return { ok: true, data: updated };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update entry',
     };
   }
 }

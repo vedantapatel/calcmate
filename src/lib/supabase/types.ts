@@ -5,6 +5,8 @@ export type WeightUnit = 'g' | 'kg';
 export type CalibrationMethod = 'manual' | 'sample';
 export type TransactionStatus = 'posted' | 'reversed';
 
+export type EmployeeHistoryViewMode = 'both' | 'site_wise' | 'material_wise';
+
 export interface AppSettings {
   id: number;
   business_name: string;
@@ -13,6 +15,9 @@ export interface AppSettings {
   return_tolerance_g: string;
   display_precision_ft: number;
   restock_returns_to_roll?: boolean;
+  require_roll_selection?: boolean;
+  employee_history_max_days?: number;
+  employee_history_view_mode?: EmployeeHistoryViewMode;
   updated_by: string | null;
   updated_at: string;
 }

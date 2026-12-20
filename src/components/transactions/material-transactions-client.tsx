@@ -30,6 +30,7 @@ interface MaterialTransactionsClientProps {
   returnToleranceG: string;
   timezone: string;
   precision: number;
+  requireRollSelection?: boolean;
   canTransact: boolean;
   isAdmin: boolean;
   initialType?: TransactionOperationType;
@@ -55,6 +56,7 @@ export function MaterialTransactionsClient({
   returnToleranceG,
   timezone,
   precision,
+  requireRollSelection = false,
   canTransact,
   isAdmin,
   initialType = '',
@@ -164,6 +166,7 @@ export function MaterialTransactionsClient({
               sites={sites}
               timezone={timezone}
               precision={precision}
+              requireRollSelection={requireRollSelection}
               initialParams={initialIssueParams}
             />
           </motion.div>
@@ -198,6 +201,9 @@ export function MaterialTransactionsClient({
             <HistoryClient
               issues={issues}
               returns={returns}
+              employees={employees}
+              pipes={pipes}
+              sites={sites}
               materialTypes={materialTypes}
               timezone={timezone}
               precision={precision}

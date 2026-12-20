@@ -17,13 +17,18 @@ import {
   CheckCircle2,
   Clock,
   XCircle,
+  Edit3,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import {
   createSiteAction,
   deleteSiteAction,
   deleteSiteEntryAction,
+  toggleSiteStatusAction,
 } from '@/lib/actions/sites';
 import { reviewEmployeeReturnRequestAction } from '@/lib/actions/transactions';
+import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
 import type {
   Employee,
   EmployeeReturnRequest,
@@ -52,7 +57,9 @@ interface SitesClientProps {
   returnToleranceG: string;
   timezone: string;
   precision: number;
+  requireRollSelection?: boolean;
   canTransact: boolean;
+  isAdmin?: boolean;
 }
 
 export function SitesClient({
@@ -66,50 +73,90 @@ export function SitesClient({
   returnToleranceG,
   timezone,
   precision,
+  requireRollSelection = false,
   canTransact,
+  isAdmin = false,
 }: SitesClientProps) {
   const router = useRouter();
   const [addedSites, setAddedSites] = useState<Site[]>([]);
+  const [siteStatusOverrides, setSiteStatusOverrides] = useState<
+    Record<string, 'active' | 'inactive'>
+  >({});
   const [deletedSiteNames, setDeletedSiteNames] = useState<Set<string>>(new Set());
   const [deletedIssueIds, setDeletedIssueIds] = useState<Set<string>>(new Set());
+  const [editedIssueMap, setEditedIssueMap] = useState<
+    Record<string, IssueTransaction>
+  >({});
+  const [editingIssue, setEditingIssue] = useState<IssueTransaction | null>(null);
+  const [closedModalOpen, setClosedModalOpen] = useState(false);
+  const [closedSearch, setClosedSearch] = useState('');
+  const [togglingSiteName, setTogglingSiteName] = useState<string | null>(null);
 
   const sites = useMemo(() => {
     const map = new Map<string, Site>();
     for (const s of initialSites) {
-      if (!deletedSiteNames.has(s.site_name)) map.set(s.site_name, s);
+      if (!deletedSiteNames.has(s.site_name)) {
+        const override = siteStatusOverrides[s.site_name];
+        map.set(s.site_name, override ? { ...s, status: override } : s);
+      }
     }
     for (const s of addedSites) {
-      if (!deletedSiteNames.has(s.site_name)) map.set(s.site_name, s);
+      if (!deletedSiteNames.has(s.site_name)) {
+        const override = siteStatusOverrides[s.site_name];
+        map.set(s.site_name, override ? { ...s, status: override } : s);
+      }
     }
     return Array.from(map.values());
-  }, [initialSites, addedSites, deletedSiteNames]);
+  }, [initialSites, addedSites, deletedSiteNames, siteStatusOverrides]);
 
   const issues = useMemo(
     () =>
-      initialIssues.filter(
-        (i) =>
-          !deletedIssueIds.has(i.id) &&
-          !deletedSiteNames.has(i.site_name || '')
-      ),
-    [initialIssues, deletedIssueIds, deletedSiteNames]
+      initialIssues
+        .filter(
+          (i) =>
+            !deletedIssueIds.has(i.id) &&
+            !deletedSiteNames.has(i.site_name || '')
+        )
+        .map((i) => editedIssueMap[i.id] || i),
+    [initialIssues, deletedIssueIds, deletedSiteNames, editedIssueMap]
   );
   const [search, setSearch] = useState('');
 
-  const allSiteNames = useMemo(() => {
-    const map = new Map<string, { name: string; location: string | null }>();
+  const { openSiteNames, closedSiteNames } = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; location: string | null; status: 'active' | 'inactive' }
+    >();
     for (const s of sites) {
-      map.set(s.site_name, { name: s.site_name, location: s.location });
+      map.set(s.site_name, {
+        name: s.site_name,
+        location: s.location,
+        status: s.status,
+      });
     }
     for (const i of issues) {
       if (i.site_name && !map.has(i.site_name)) {
-        map.set(i.site_name, { name: i.site_name, location: null });
+        const override = siteStatusOverrides[i.site_name];
+        map.set(i.site_name, {
+          name: i.site_name,
+          location: null,
+          status: override || 'active',
+        });
       }
     }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [sites, issues]);
+    const all = Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    return {
+      openSiteNames: all.filter((s) => s.status !== 'inactive'),
+      closedSiteNames: all.filter((s) => s.status === 'inactive'),
+    };
+  }, [sites, issues, siteStatusOverrides]);
+
+  const allSiteNames = openSiteNames;
 
   const [selectedSite, setSelectedSite] = useState<string>(
-    allSiteNames[0]?.name || ''
+    openSiteNames[0]?.name || ''
   );
 
   // Add site modal
@@ -465,6 +512,39 @@ export function SitesClient({
     }
   }
 
+  async function handleToggleSiteStatus(
+    siteName: string,
+    nextStatus: 'active' | 'inactive'
+  ) {
+    setTogglingSiteName(siteName);
+    const res = await toggleSiteStatusAction(siteName, nextStatus);
+    setTogglingSiteName(null);
+    if (!res.ok) {
+      setReviewError(res.error);
+      return;
+    }
+
+    setSiteStatusOverrides((prev) => ({
+      ...prev,
+      [siteName]: nextStatus,
+    }));
+
+    if (nextStatus === 'inactive' && selectedSite === siteName) {
+      const nextOpen =
+        openSiteNames.find((s) => s.name !== siteName)?.name || '';
+      setSelectedSite(nextOpen);
+    } else if (nextStatus === 'active') {
+      setSelectedSite(siteName);
+      setClosedModalOpen(false);
+    }
+    router.refresh();
+  }
+
+  const selectedSiteIsClosed = useMemo(
+    () => closedSiteNames.some((s) => s.name === selectedSite),
+    [closedSiteNames, selectedSite]
+  );
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -472,7 +552,9 @@ export function SitesClient({
         <Card className="lg:col-span-4 xl:col-span-3">
           <CardHeader className="border-b border-[#E7E2DA] space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <CardTitle className="text-base">Sites ({allSiteNames.length})</CardTitle>
+              <CardTitle className="text-base">
+                Open Sites ({openSiteNames.length})
+              </CardTitle>
               {canTransact && (
                 <Button size="sm" onClick={() => setAddSiteOpen(true)}>
                   <Plus className="h-3.5 w-3.5" />
@@ -480,6 +562,19 @@ export function SitesClient({
                 </Button>
               )}
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setClosedModalOpen(true)}
+              className="w-full justify-between text-xs border-[#E7E2DA] text-slate-700"
+            >
+              <span className="flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 text-slate-500" />
+                Closed Sites
+              </span>
+              <Badge variant="default">{closedSiteNames.length}</Badge>
+            </Button>
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-3" />
               <Input
@@ -574,32 +669,71 @@ export function SitesClient({
               <Card>
                 <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <MapPin className="h-5 w-5 text-[#B85D32]" />
                       <CardTitle className="text-xl">{selectedSite}</CardTitle>
+                      <Badge variant={selectedSiteIsClosed ? 'warning' : 'success'}>
+                        {selectedSiteIsClosed ? 'Closed' : 'Open'}
+                      </Badge>
                     </div>
                     <CardDescription className="mt-0.5">
                       Site-wise material calculation, direct issue/return, and pending/complete status
                     </CardDescription>
                   </div>
-                  {canTransact && (
+                  {(canTransact || isAdmin) && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => setDirectModal('issue')}
-                      >
-                        <ArrowUpRight className="h-4 w-4" />
-                        Direct Issue to Site
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setDirectModal('return')}
-                      >
-                        <RotateCcw className="h-4 w-4" />
-                        Direct Return from Site
-                      </Button>
+                      {canTransact && (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => setDirectModal('issue')}
+                          >
+                            <ArrowUpRight className="h-4 w-4" />
+                            Direct Issue to Site
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setDirectModal('return')}
+                          >
+                            <RotateCcw className="h-4 w-4" />
+                            Direct Return from Site
+                          </Button>
+                        </>
+                      )}
+                      {isAdmin && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={togglingSiteName === selectedSite}
+                          onClick={() =>
+                            handleToggleSiteStatus(
+                              selectedSite,
+                              selectedSiteIsClosed ? 'active' : 'inactive'
+                            )
+                          }
+                          className={
+                            selectedSiteIsClosed
+                              ? 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                              : 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                          }
+                        >
+                          {selectedSiteIsClosed ? (
+                            <Unlock className="h-3.5 w-3.5" />
+                          ) : (
+                            <Lock className="h-3.5 w-3.5" />
+                          )}
+                          {togglingSiteName === selectedSite
+                            ? selectedSiteIsClosed
+                              ? 'Opening...'
+                              : 'Closing...'
+                            : selectedSiteIsClosed
+                              ? 'Open Site'
+                              : 'Close Site'}
+                        </Button>
+                      )}
                     </div>
                   )}
                 </CardHeader>
@@ -968,8 +1102,10 @@ export function SitesClient({
                             <th className="px-4 py-3 font-semibold text-right">Issue</th>
                             <th className="px-4 py-3 font-semibold text-right">Return</th>
                             <th className="px-4 py-3 font-semibold">Status</th>
-                            {canTransact && (
-                              <th className="px-4 py-3 font-semibold text-right">Delete</th>
+                            {(isAdmin || canTransact) && (
+                              <th className="px-4 py-3 font-semibold text-right">
+                                {isAdmin ? 'Action' : 'Delete'}
+                              </th>
                             )}
                           </tr>
                         </thead>
@@ -1021,24 +1157,44 @@ export function SitesClient({
                                   <Badge variant="success">Complete</Badge>
                                 )}
                               </td>
-                              {canTransact && (
-                                <td className="px-4 py-3 text-right">
-                                  <button
-                                    type="button"
-                                    title={`Delete entry ${row.txNumber}`}
-                                    aria-label={`Delete entry ${row.txNumber}`}
-                                    onClick={() => {
-                                      setDeleteError(null);
-                                      setDeleteTarget({
-                                        kind: 'entry',
-                                        issueId: row.id,
-                                        txNumber: row.txNumber,
-                                      });
-                                    }}
-                                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                                  >
-                                    <X className="h-4 w-4" />
-                                  </button>
+                              {(isAdmin || canTransact) && (
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1">
+                                    {isAdmin && row.status !== 'reversed' && (
+                                      <button
+                                        type="button"
+                                        title={`Edit entry ${row.txNumber}`}
+                                        aria-label={`Edit entry ${row.txNumber}`}
+                                        onClick={() => {
+                                          const rawIssue = issues.find(
+                                            (i) => i.id === row.id
+                                          );
+                                          if (rawIssue) setEditingIssue(rawIssue);
+                                        }}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-[#B85D32] hover:bg-[#FDF3ED] transition-colors cursor-pointer"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                    {canTransact && (
+                                      <button
+                                        type="button"
+                                        title={`Delete entry ${row.txNumber}`}
+                                        aria-label={`Delete entry ${row.txNumber}`}
+                                        onClick={() => {
+                                          setDeleteError(null);
+                                          setDeleteTarget({
+                                            kind: 'entry',
+                                            issueId: row.id,
+                                            txNumber: row.txNumber,
+                                          });
+                                        }}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                      >
+                                        <X className="h-4 w-4" />
+                                      </button>
+                                    )}
+                                  </div>
                                 </td>
                               )}
                             </tr>
@@ -1053,6 +1209,136 @@ export function SitesClient({
           )}
         </div>
       </div>
+
+      {/* Closed Sites List Modal */}
+      <AnimatePresence>
+        {closedModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setClosedModalOpen(false)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-lg rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Lock className="h-4 w-4 text-slate-500" />
+                    Closed Sites ({closedSiteNames.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {isAdmin
+                      ? 'Re-open any closed site to restore it to the active Sites list'
+                      : 'List of closed sites'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setClosedModalOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-3" />
+                <Input
+                  placeholder="Search closed sites..."
+                  value={closedSearch}
+                  onChange={(e) => setClosedSearch(e.target.value)}
+                  className="h-9 pl-8 text-xs"
+                />
+              </div>
+
+              <div className="overflow-y-auto flex-1 space-y-2 pr-1">
+                {closedSiteNames.filter((s) => {
+                  const q = closedSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    s.name.toLowerCase().includes(q) ||
+                    (s.location || '').toLowerCase().includes(q)
+                  );
+                }).length === 0 ? (
+                  <p className="py-10 text-center text-xs text-slate-500">
+                    {closedSiteNames.length === 0
+                      ? 'No closed sites yet.'
+                      : 'No closed sites match your search.'}
+                  </p>
+                ) : (
+                  closedSiteNames
+                    .filter((s) => {
+                      const q = closedSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        s.name.toLowerCase().includes(q) ||
+                        (s.location || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((s) => (
+                    <div
+                      key={s.name}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] px-4 py-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSite(s.name);
+                          setClosedModalOpen(false);
+                        }}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <p className="text-sm font-semibold text-slate-900 truncate hover:text-[#B85D32]">
+                          {s.name}
+                        </p>
+                        {s.location && (
+                          <p className="text-xs text-slate-500 truncate">
+                            {s.location}
+                          </p>
+                        )}
+                      </button>
+                      {isAdmin && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={togglingSiteName === s.name}
+                          onClick={() =>
+                            handleToggleSiteStatus(s.name, 'active')
+                          }
+                          className="shrink-0 border-emerald-300 text-emerald-700 hover:bg-emerald-50"
+                        >
+                          <Unlock className="h-3.5 w-3.5" />
+                          {togglingSiteName === s.name
+                            ? 'Opening...'
+                            : 'Re-open Site'}
+                        </Button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-[#E7E2DA]">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setClosedModalOpen(false)}
+                >
+                  Close
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Add Site Modal */}
       <AnimatePresence>
@@ -1172,6 +1458,7 @@ export function SitesClient({
                   sites={sites}
                   timezone={timezone}
                   precision={precision}
+                  requireRollSelection={requireRollSelection}
                   initialSiteName={selectedSite}
                   lockSiteName
                   onSuccess={() => router.refresh()}
@@ -1192,6 +1479,22 @@ export function SitesClient({
           </div>
         )}
       </AnimatePresence>
+      {editingIssue && (
+        <EditIssueEntryModal
+          issue={editingIssue}
+          employees={employees}
+          pipes={pipes}
+          sites={sites}
+          precision={precision}
+          onClose={() => setEditingIssue(null)}
+          onSaved={(updated) => {
+            setEditedIssueMap((prev) => ({ ...prev, [updated.id]: updated }));
+            setEditingIssue(null);
+            router.refresh();
+          }}
+        />
+      )}
+
       {/* Reject Return Request Modal */}
       <AnimatePresence>
         {rejectTarget && (

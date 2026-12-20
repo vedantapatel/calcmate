@@ -228,10 +228,18 @@ export function UsersClient({
 
       <Card>
         <CardHeader className="border-b border-[#E7E2DA]">
-          <CardTitle>Registered Users</CardTitle>
+          <CardTitle>
+            Registered Users ({users.length})
+            {organization ? ` — ${organization.org_name}` : ''}
+          </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
+          {users.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              No registered users found in your organisation yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
                 <tr>
@@ -289,6 +297,7 @@ export function UsersClient({
               </tbody>
             </table>
           </div>
+          )}
         </CardContent>
       </Card>
     </div>

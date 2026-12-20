@@ -32,20 +32,42 @@ export default async function MyHistoryPage() {
     );
   }
 
+  const isEmployeeRole = ctx.profile.role === 'employee';
+  const maxHistoryDays = isEmployeeRole
+    ? (settings.employee_history_max_days ?? 0)
+    : 0;
+  const allowedViewMode = isEmployeeRole
+    ? (settings.employee_history_view_mode ?? 'both')
+    : 'both';
+
+  let cutoffDateStr: string | null = null;
+  if (maxHistoryDays > 0) {
+    const d = new Date();
+    d.setDate(d.getDate() - (maxHistoryDays - 1));
+    cutoffDateStr = d.toISOString().slice(0, 10);
+  }
+
+  let issueQuery = supabase
+    .from('issue_transactions')
+    .select('*')
+    .eq('employee_id', employee.id)
+    .order('created_at', { ascending: false });
+
+  let returnQuery = supabase
+    .from('return_transactions')
+    .select('*')
+    .eq('employee_id', employee.id)
+    .order('created_at', { ascending: false });
+
+  if (cutoffDateStr) {
+    issueQuery = issueQuery.gte('created_at', `${cutoffDateStr}T00:00:00.000Z`);
+    returnQuery = returnQuery.gte('created_at', `${cutoffDateStr}T00:00:00.000Z`);
+  }
+
   const [{ data: issues }, { data: returns }, { data: returnRequests }] =
     await Promise.all([
-      supabase
-        .from('issue_transactions')
-        .select('*')
-        .eq('employee_id', employee.id)
-        .order('created_at', { ascending: false })
-        .returns<IssueTransaction[]>(),
-      supabase
-        .from('return_transactions')
-        .select('*')
-        .eq('employee_id', employee.id)
-        .order('created_at', { ascending: false })
-        .returns<ReturnTransaction[]>(),
+      issueQuery.returns<IssueTransaction[]>(),
+      returnQuery.returns<ReturnTransaction[]>(),
       supabase
         .from('employee_return_requests')
         .select('*')
@@ -71,6 +93,8 @@ export default async function MyHistoryPage() {
         timezone={settings.timezone}
         precision={settings.display_precision_ft}
         hideBackButton
+        maxHistoryDays={maxHistoryDays}
+        allowedViewMode={allowedViewMode}
       />
     </div>
   );

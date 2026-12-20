@@ -175,6 +175,23 @@ export const employeeReturnRequestSchema = z.object({
   notes: z.string().trim().max(500).optional().or(z.literal('')),
 });
 
+export const updateIssueEntrySchema = z.object({
+  issue_id: z.string().uuid('Invalid entry ID'),
+  employee_id: z.string().uuid('Please select an employee'),
+  pipe_specification_id: z.string().uuid('Please select a material'),
+  roll_id: z.string().uuid('Invalid roll').optional().or(z.literal('')),
+  site_name: z
+    .string()
+    .trim()
+    .min(2, 'Site name is required')
+    .max(120, 'Site name is too long'),
+  original_input_unit: z.enum(['g', 'kg']),
+  gross_weight: z.string().trim().min(1, 'Weight is required'),
+  tare_weight: z.string().trim().optional().or(z.literal('')),
+  job_reference: z.string().trim().max(120).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
 export const appSettingsSchema = z.object({
   business_name: z.string().trim().min(2, 'Business name is required').max(120),
   timezone: z.string().trim().min(2, 'Timezone is required').max(64),
@@ -192,4 +209,9 @@ export const appSettingsSchema = z.object({
     }),
   display_precision_ft: z.coerce.number().int().min(1).max(4),
   restock_returns_to_roll: z.boolean().default(true),
+  require_roll_selection: z.boolean().default(false),
+  employee_history_max_days: z.coerce.number().int().min(0).max(3650).default(0),
+  employee_history_view_mode: z
+    .enum(['both', 'site_wise', 'material_wise'])
+    .default('both'),
 });

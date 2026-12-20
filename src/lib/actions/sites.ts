@@ -122,3 +122,70 @@ export async function deleteSiteEntryAction(
     };
   }
 }
+
+export async function toggleSiteStatusAction(
+  siteName: string,
+  nextStatus: 'active' | 'inactive'
+): Promise<ActionResult<Site>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const trimmed = siteName.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Site name is required.' };
+    }
+
+    const supabase = await createClient();
+    const { data: existing } = await supabase
+      .from('sites')
+      .select('*')
+      .eq('site_name', trimmed)
+      .maybeSingle<Site>();
+
+    let updatedSite: Site;
+    if (existing) {
+      const { data, error } = await supabase
+        .from('sites')
+        .update({ status: nextStatus })
+        .eq('id', existing.id)
+        .select()
+        .single<Site>();
+      if (error) return { ok: false, error: error.message };
+      updatedSite = data;
+    } else {
+      const { data, error } = await supabase
+        .from('sites')
+        .insert({
+          site_name: trimmed,
+          status: nextStatus,
+          created_by: ctx.userId,
+          organization_id: ctx.profile.organization_id,
+        })
+        .select()
+        .single<Site>();
+      if (error) return { ok: false, error: error.message };
+      updatedSite = data;
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: nextStatus === 'inactive' ? 'site.closed' : 'site.reopened',
+      entity_type: 'site',
+      entity_id: updatedSite.id,
+      before_values: existing || null,
+      after_values: updatedSite,
+      organization_id: ctx.profile.organization_id,
+    });
+
+    revalidatePath('/');
+    revalidatePath('/sites');
+    revalidatePath('/transactions');
+    revalidatePath('/audit-logs');
+    return { ok: true, data: updatedSite };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update site status',
+    };
+  }
+}

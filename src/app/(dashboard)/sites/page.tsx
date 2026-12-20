@@ -51,6 +51,7 @@ export default async function SitesPage() {
 
   const settings = ctx.settings || DEFAULT_APP_SETTINGS;
   const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
+  const isAdmin = ctx.profile.role === 'admin';
 
   const issues = issRes.data || [];
   const returns = retRes.data || [];
@@ -81,7 +82,9 @@ export default async function SitesPage() {
           returnToleranceG={settings.return_tolerance_g}
           timezone={settings.timezone}
           precision={settings.display_precision_ft}
+          requireRollSelection={settings.require_roll_selection ?? false}
           canTransact={canTransact}
+          isAdmin={isAdmin}
         />
       </FadeInSlide>
     </div>

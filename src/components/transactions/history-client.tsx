@@ -3,9 +3,16 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Download, Printer, Search, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Download, Printer, Search, X, AlertCircle, CheckCircle2, Edit3 } from 'lucide-react';
 import { deleteIssueEntryAction } from '@/lib/actions/transactions';
-import type { IssueTransaction, ReturnTransaction } from '@/lib/supabase/types';
+import type {
+  Employee,
+  IssueTransaction,
+  PipeWithActiveCalibration,
+  ReturnTransaction,
+  Site,
+} from '@/lib/supabase/types';
+import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
@@ -15,6 +22,9 @@ import { buildCsv, formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/l
 interface HistoryClientProps {
   issues: IssueTransaction[];
   returns: ReturnTransaction[];
+  employees?: Employee[];
+  pipes?: PipeWithActiveCalibration[];
+  sites?: Site[];
   materialTypes?: Record<string, string | null>;
   timezone: string;
   precision: number;
@@ -24,6 +34,9 @@ interface HistoryClientProps {
 export function HistoryClient({
   issues: initialIssues,
   returns: initialReturns,
+  employees = [],
+  pipes = [],
+  sites = [],
   materialTypes = {},
   timezone,
   precision,
@@ -31,10 +44,15 @@ export function HistoryClient({
 }: HistoryClientProps) {
   const router = useRouter();
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
+  const [editedMap, setEditedMap] = useState<Record<string, IssueTransaction>>({});
+  const [editingIssue, setEditingIssue] = useState<IssueTransaction | null>(null);
 
   const issues = useMemo(
-    () => initialIssues.filter((i) => !deletedIds.has(i.id)),
-    [initialIssues, deletedIds]
+    () =>
+      initialIssues
+        .filter((i) => !deletedIds.has(i.id))
+        .map((i) => editedMap[i.id] || i),
+    [initialIssues, deletedIds, editedMap]
   );
 
   const returns = useMemo(
@@ -502,24 +520,41 @@ export function HistoryClient({
                         )}
                       </td>
                       {isAdmin && (
-                        <td className="px-4 py-3 text-right no-print">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Delete ${row.txNumber}`}
-                            title="Delete entry"
-                            onClick={() => {
-                              setDeleteError(null);
-                              setDeletingTarget({
-                                id: row.id,
-                                txNumber: row.txNumber,
-                                employeeName: row.employeeName,
-                              });
-                            }}
-                            className="h-7 w-7 p-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
+                        <td className="px-4 py-3 text-right no-print whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            {row.status !== 'reversed' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Edit ${row.txNumber}`}
+                                title="Edit entry"
+                                onClick={() => {
+                                  const rawIssue = issues.find((i) => i.id === row.id);
+                                  if (rawIssue) setEditingIssue(rawIssue);
+                                }}
+                                className="h-7 w-7 p-0 text-slate-400 hover:text-[#B85D32] hover:bg-[#FDF3ED]"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Delete ${row.txNumber}`}
+                              title="Delete entry"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeletingTarget({
+                                  id: row.id,
+                                  txNumber: row.txNumber,
+                                  employeeName: row.employeeName,
+                                });
+                              }}
+                              className="h-7 w-7 p-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -556,6 +591,23 @@ export function HistoryClient({
           )}
         </CardContent>
       </Card>
+
+      {editingIssue && (
+        <EditIssueEntryModal
+          issue={editingIssue}
+          employees={employees}
+          pipes={pipes}
+          sites={sites}
+          precision={precision}
+          onClose={() => setEditingIssue(null)}
+          onSaved={(updated) => {
+            setEditedMap((prev) => ({ ...prev, [updated.id]: updated }));
+            setToast(`Updated entry ${updated.transaction_number}.`);
+            setEditingIssue(null);
+            router.refresh();
+          }}
+        />
+      )}
 
       {deletingTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

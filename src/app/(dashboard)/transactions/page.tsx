@@ -92,6 +92,7 @@ export default async function MaterialTransactionsPage({
           returnToleranceG={settings.return_tolerance_g}
           timezone={settings.timezone}
           precision={settings.display_precision_ft}
+          requireRollSelection={settings.require_roll_selection ?? false}
           canTransact={canTransact}
           isAdmin={isAdmin}
           initialType={initialType}

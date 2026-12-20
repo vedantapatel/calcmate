@@ -37,6 +37,9 @@ export async function updateAppSettingsAction(
       return_tolerance_g: parsed.data.return_tolerance_g,
       display_precision_ft: parsed.data.display_precision_ft,
       restock_returns_to_roll: parsed.data.restock_returns_to_roll,
+      require_roll_selection: parsed.data.require_roll_selection,
+      employee_history_max_days: parsed.data.employee_history_max_days,
+      employee_history_view_mode: parsed.data.employee_history_view_mode,
       updated_by: ctx.userId,
     };
 
@@ -79,6 +82,7 @@ export async function updateAppSettingsAction(
     revalidatePath('/pipes');
     revalidatePath('/transactions');
     revalidatePath('/sites');
+    revalidatePath('/my-history');
     return { ok: true, data };
   } catch (err) {
     return {

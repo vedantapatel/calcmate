@@ -4,7 +4,12 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import Decimal from 'decimal.js';
 import { ArrowLeft, Download, Printer, Search } from 'lucide-react';
-import type { Employee, IssueTransaction, ReturnTransaction } from '@/lib/supabase/types';
+import type {
+  Employee,
+  EmployeeHistoryViewMode,
+  IssueTransaction,
+  ReturnTransaction,
+} from '@/lib/supabase/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
@@ -18,6 +23,8 @@ interface EmployeeHistoryClientProps {
   timezone: string;
   precision: number;
   hideBackButton?: boolean;
+  maxHistoryDays?: number;
+  allowedViewMode?: EmployeeHistoryViewMode;
 }
 
 export function EmployeeHistoryClient({
@@ -27,17 +34,82 @@ export function EmployeeHistoryClient({
   timezone,
   precision,
   hideBackButton = false,
+  maxHistoryDays = 0,
+  allowedViewMode = 'both',
 }: EmployeeHistoryClientProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'issue' | 'return'>('all');
+  const [siteFilter, setSiteFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<EmployeeHistoryViewMode>(allowedViewMode);
+  const [durationPreset, setDurationPreset] = useState<
+    'max' | '1' | '7' | '15' | '30' | '90' | 'custom'
+  >('max');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+
+  const effectiveViewMode: EmployeeHistoryViewMode =
+    allowedViewMode === 'both' ? viewMode : allowedViewMode;
+
+  const minAllowedDate = useMemo(() => {
+    if (!maxHistoryDays || maxHistoryDays <= 0) return '';
+    const d = new Date();
+    d.setDate(d.getDate() - (maxHistoryDays - 1));
+    return d.toISOString().slice(0, 10);
+  }, [maxHistoryDays]);
+
+  const allowedPresets = useMemo(() => {
+    const all = [
+      { value: '1' as const, days: 1, label: 'Today (1 Day)' },
+      { value: '7' as const, days: 7, label: 'Last 7 Days' },
+      { value: '15' as const, days: 15, label: 'Last 15 Days' },
+      { value: '30' as const, days: 30, label: 'Last 30 Days' },
+      { value: '90' as const, days: 90, label: 'Last 90 Days' },
+    ];
+    if (!maxHistoryDays || maxHistoryDays <= 0) return all;
+    return all.filter((p) => p.days <= maxHistoryDays);
+  }, [maxHistoryDays]);
+
+  const { durationStartDate, durationEndDate } = useMemo(() => {
+    let start = minAllowedDate;
+    let end = '';
+    if (durationPreset === 'custom') {
+      if (fromDate && (!minAllowedDate || fromDate >= minAllowedDate)) {
+        start = fromDate;
+      }
+      if (toDate) end = toDate;
+    } else if (durationPreset !== 'max') {
+      const days = Number(durationPreset);
+      const d = new Date();
+      d.setDate(d.getDate() - (days - 1));
+      const pStart = d.toISOString().slice(0, 10);
+      start = !minAllowedDate || pStart >= minAllowedDate ? pStart : minAllowedDate;
+    }
+    return { durationStartDate: start, durationEndDate: end };
+  }, [durationPreset, fromDate, toDate, minAllowedDate]);
 
   const issueMap = useMemo(() => {
     const map = new Map<string, IssueTransaction>();
     issues.forEach((i) => map.set(i.id, i));
     return map;
   }, [issues]);
+
+  const durationFilteredIssues = useMemo(() => {
+    return issues.filter((i) => {
+      const day = i.created_at.slice(0, 10);
+      if (durationStartDate && day < durationStartDate) return false;
+      if (durationEndDate && day > durationEndDate) return false;
+      return true;
+    });
+  }, [issues, durationStartDate, durationEndDate]);
+
+  const durationFilteredReturns = useMemo(() => {
+    return returns.filter((r) => {
+      const day = r.created_at.slice(0, 10);
+      if (durationStartDate && day < durationStartDate) return false;
+      if (durationEndDate && day > durationEndDate) return false;
+      return true;
+    });
+  }, [returns, durationStartDate, durationEndDate]);
 
   const summary = useMemo(() => {
     let issuedW = new Decimal(0);
@@ -46,14 +118,14 @@ export function EmployeeHistoryClient({
     let returnedL = new Decimal(0);
     let postedIssueCount = 0;
 
-    for (const i of issues) {
+    for (const i of durationFilteredIssues) {
       if (i.status === 'posted') {
         postedIssueCount++;
         issuedW = issuedW.plus(i.net_weight_g);
         issuedL = issuedL.plus(i.calculated_length_ft);
       }
     }
-    for (const r of returns) {
+    for (const r of durationFilteredReturns) {
       if (r.status === 'posted') {
         returnedW = returnedW.plus(r.returned_weight_g);
         returnedL = returnedL.plus(r.returned_length_ft);
@@ -69,7 +141,7 @@ export function EmployeeHistoryClient({
       netW: Decimal.max(0, issuedW.minus(returnedW)).toFixed(4),
       netL: Decimal.max(0, issuedL.minus(returnedL)).toFixed(4),
     };
-  }, [issues, returns]);
+  }, [durationFilteredIssues, durationFilteredReturns]);
 
   const byMaterial = useMemo(() => {
     const map = new Map<
@@ -85,7 +157,7 @@ export function EmployeeHistoryClient({
       }
     >();
 
-    for (const i of issues) {
+    for (const i of durationFilteredIssues) {
       if (i.status !== 'posted') continue;
       const cur = map.get(i.pipe_specification_id) || {
         code: i.pipe_code_snapshot,
@@ -102,7 +174,7 @@ export function EmployeeHistoryClient({
       map.set(i.pipe_specification_id, cur);
     }
 
-    for (const r of returns) {
+    for (const r of durationFilteredReturns) {
       if (r.status !== 'posted') continue;
       const parent = issueMap.get(r.issue_transaction_id);
       if (!parent) continue;
@@ -118,14 +190,70 @@ export function EmployeeHistoryClient({
       netW: Decimal.max(0, v.issW.minus(v.retW)),
       netL: Decimal.max(0, v.issL.minus(v.retL)),
     }));
-  }, [issues, returns, issueMap]);
+  }, [durationFilteredIssues, durationFilteredReturns, issueMap]);
+
+  const bySite = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        siteName: string;
+        issuesCount: number;
+        issW: Decimal;
+        issL: Decimal;
+        retW: Decimal;
+        retL: Decimal;
+      }
+    >();
+
+    for (const i of durationFilteredIssues) {
+      if (i.status !== 'posted') continue;
+      const sName = i.site_name || 'Unassigned Site';
+      const cur = map.get(sName) || {
+        siteName: sName,
+        issuesCount: 0,
+        issW: new Decimal(0),
+        issL: new Decimal(0),
+        retW: new Decimal(0),
+        retL: new Decimal(0),
+      };
+      cur.issuesCount += 1;
+      cur.issW = cur.issW.plus(i.net_weight_g);
+      cur.issL = cur.issL.plus(i.calculated_length_ft);
+      map.set(sName, cur);
+    }
+
+    for (const r of durationFilteredReturns) {
+      if (r.status !== 'posted') continue;
+      const parent = issueMap.get(r.issue_transaction_id);
+      if (!parent) continue;
+      const sName = parent.site_name || 'Unassigned Site';
+      const cur = map.get(sName);
+      if (!cur) continue;
+      cur.retW = cur.retW.plus(r.returned_weight_g);
+      cur.retL = cur.retL.plus(r.returned_length_ft);
+    }
+
+    return Array.from(map.values())
+      .map((v) => ({
+        ...v,
+        netW: Decimal.max(0, v.issW.minus(v.retW)),
+        netL: Decimal.max(0, v.issL.minus(v.retL)),
+      }))
+      .sort((a, b) => a.siteName.localeCompare(b.siteName));
+  }, [durationFilteredIssues, durationFilteredReturns, issueMap]);
+
+  const siteOptions = useMemo(
+    () => bySite.map((s) => s.siteName),
+    [bySite]
+  );
 
   const ledgerRows = useMemo(() => {
     const combined = [
-      ...issues.map((i) => ({
+      ...durationFilteredIssues.map((i) => ({
         id: i.id,
         type: 'issue' as const,
         txNumber: i.transaction_number,
+        siteName: i.site_name || '—',
         pipeLabel: `${i.pipe_code_snapshot} · ${i.pipe_name_snapshot}`,
         weightG: i.net_weight_g,
         lengthFt: i.calculated_length_ft,
@@ -134,12 +262,13 @@ export function EmployeeHistoryClient({
         status: i.status,
         createdAt: i.created_at,
       })),
-      ...returns.map((r) => {
+      ...durationFilteredReturns.map((r) => {
         const parent = issueMap.get(r.issue_transaction_id);
         return {
           id: r.id,
           type: 'return' as const,
           txNumber: r.transaction_number,
+          siteName: parent?.site_name || '—',
           pipeLabel: parent
             ? `${parent.pipe_code_snapshot} · ${parent.pipe_name_snapshot} (vs ${parent.transaction_number})`
             : 'Return',
@@ -156,24 +285,25 @@ export function EmployeeHistoryClient({
     const q = search.trim().toLowerCase();
     return combined.filter((row) => {
       if (typeFilter !== 'all' && row.type !== typeFilter) return false;
-      if (fromDate && row.createdAt.slice(0, 10) < fromDate) return false;
-      if (toDate && row.createdAt.slice(0, 10) > toDate) return false;
+      if (siteFilter !== 'all' && row.siteName !== siteFilter) return false;
       if (!q) return true;
       return (
         row.txNumber.toLowerCase().includes(q) ||
+        row.siteName.toLowerCase().includes(q) ||
         row.pipeLabel.toLowerCase().includes(q) ||
         row.jobRef.toLowerCase().includes(q)
       );
     });
-  }, [issues, returns, issueMap, typeFilter, fromDate, toDate, search]);
+  }, [durationFilteredIssues, durationFilteredReturns, issueMap, typeFilter, siteFilter, search]);
 
   function handleExportCsv() {
     const csv = buildCsv(
-      ['Date/Time', 'Tx #', 'Type', 'Pipe', 'Weight (g)', 'Length (ft)', 'Calibration (g/ft)', 'Job/Notes', 'Status'],
+      ['Date/Time', 'Tx #', 'Type', 'Site', 'Pipe', 'Weight (g)', 'Length (ft)', 'Calibration (g/ft)', 'Job/Notes', 'Status'],
       ledgerRows.map((r) => [
         formatDateTimeInTz(r.createdAt, timezone),
         r.txNumber,
         r.type.toUpperCase(),
+        r.siteName,
         r.pipeLabel,
         r.weightG,
         r.lengthFt,
@@ -231,6 +361,84 @@ export function EmployeeHistoryClient({
         </div>
       </div>
 
+      {/* Sub-duration & History View Controls */}
+      <Card className="no-print">
+        <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Duration:
+            </span>
+            <Select
+              aria-label="Select history duration"
+              value={durationPreset}
+              onChange={(e) =>
+                setDurationPreset(
+                  e.target.value as 'max' | '1' | '7' | '15' | '30' | '90' | 'custom'
+                )
+              }
+              className="h-9 w-44 text-xs font-semibold"
+            >
+              <option value="max">
+                {maxHistoryDays > 0
+                  ? `Allowed (${maxHistoryDays} Days)`
+                  : 'All Time'}
+              </option>
+              {allowedPresets.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+              {maxHistoryDays !== 1 && (
+                <option value="custom">Custom Range</option>
+              )}
+            </Select>
+            {durationPreset === 'custom' && (
+              <>
+                <Input
+                  type="date"
+                  min={minAllowedDate || undefined}
+                  value={fromDate}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="h-9 w-36 text-xs"
+                />
+                <Input
+                  type="date"
+                  min={minAllowedDate || undefined}
+                  value={toDate}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="h-9 w-36 text-xs"
+                />
+              </>
+            )}
+          </div>
+
+          {allowedViewMode === 'both' && (
+            <div className="flex items-center gap-1 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
+              {(
+                [
+                  { id: 'both', label: 'Both Views' },
+                  { id: 'site_wise', label: 'Site-wise' },
+                  { id: 'material_wise', label: 'Material-wise' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setViewMode(tab.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                    effectiveViewMode === tab.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardContent className="p-4">
@@ -273,67 +481,132 @@ export function EmployeeHistoryClient({
         </Card>
       </div>
 
-      <Card>
-        <CardHeader className="border-b border-[#E7E2DA]">
-          <CardTitle>Material-Wise Usage Breakdown</CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
-          {byMaterial.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No posted material usage for this employee yet.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Material</th>
-                    <th className="px-4 py-3 font-semibold text-right">Issues</th>
-                    <th className="px-4 py-3 font-semibold text-right">Issued</th>
-                    <th className="px-4 py-3 font-semibold text-right">Returned</th>
-                    <th className="px-4 py-3 font-semibold text-right">Net Consumption</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E7E2DA]">
-                  {byMaterial.map((m) => (
-                    <tr key={m.id} className="hover:bg-[#FAF8F5]/60">
-                      <td className="px-4 py-3 font-semibold text-slate-800">
-                        <span className="font-mono text-xs text-slate-500 mr-2">{m.code}</span>
-                        {m.name}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono">{m.issuesCount}</td>
-                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                        <p className="font-semibold text-slate-900">
-                          {formatLengthFt(m.issL.toFixed(4), precision)}
-                        </p>
-                        <p className="text-xs font-medium text-slate-600">
-                          {formatWeightG(m.issW.toFixed(4))}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                        <p className="font-semibold text-emerald-700">
-                          {formatLengthFt(m.retL.toFixed(4), precision)}
-                        </p>
-                        <p className="text-xs font-medium text-emerald-700/80">
-                          {formatWeightG(m.retW.toFixed(4))}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                        <p className="font-bold text-[#B85D32]">
-                          {formatLengthFt(m.netL.toFixed(4), precision)}
-                        </p>
-                        <p className="text-xs font-semibold text-[#9F4D27]">
-                          {formatWeightG(m.netW.toFixed(4))}
-                        </p>
-                      </td>
+      {(effectiveViewMode === 'both' || effectiveViewMode === 'site_wise') && (
+        <Card>
+          <CardHeader className="border-b border-[#E7E2DA]">
+            <CardTitle>Site-Wise Usage Breakdown</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {bySite.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No posted site usage in the selected duration.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Site Name</th>
+                      <th className="px-4 py-3 font-semibold text-right">Issues</th>
+                      <th className="px-4 py-3 font-semibold text-right">Issued</th>
+                      <th className="px-4 py-3 font-semibold text-right">Returned</th>
+                      <th className="px-4 py-3 font-semibold text-right">Net Consumption</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                  </thead>
+                  <tbody className="divide-y divide-[#E7E2DA]">
+                    {bySite.map((s) => (
+                      <tr key={s.siteName} className="hover:bg-[#FAF8F5]/60">
+                        <td className="px-4 py-3 font-semibold text-slate-800">
+                          {s.siteName}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono">{s.issuesCount}</td>
+                        <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                          <p className="font-semibold text-slate-900">
+                            {formatLengthFt(s.issL.toFixed(4), precision)}
+                          </p>
+                          <p className="text-xs font-medium text-slate-600">
+                            {formatWeightG(s.issW.toFixed(4))}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                          <p className="font-semibold text-emerald-700">
+                            {formatLengthFt(s.retL.toFixed(4), precision)}
+                          </p>
+                          <p className="text-xs font-medium text-emerald-700/80">
+                            {formatWeightG(s.retW.toFixed(4))}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                          <p className="font-bold text-[#B85D32]">
+                            {formatLengthFt(s.netL.toFixed(4), precision)}
+                          </p>
+                          <p className="text-xs font-semibold text-[#9F4D27]">
+                            {formatWeightG(s.netW.toFixed(4))}
+                          </p>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {(effectiveViewMode === 'both' || effectiveViewMode === 'material_wise') && (
+        <Card>
+          <CardHeader className="border-b border-[#E7E2DA]">
+            <CardTitle>Material-Wise Usage Breakdown</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {byMaterial.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No posted material usage in the selected duration.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Material</th>
+                      <th className="px-4 py-3 font-semibold text-right">Issues</th>
+                      <th className="px-4 py-3 font-semibold text-right">Issued</th>
+                      <th className="px-4 py-3 font-semibold text-right">Returned</th>
+                      <th className="px-4 py-3 font-semibold text-right">Net Consumption</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E7E2DA]">
+                    {byMaterial.map((m) => (
+                      <tr key={m.id} className="hover:bg-[#FAF8F5]/60">
+                        <td className="px-4 py-3 font-semibold text-slate-800">
+                          <span className="font-mono text-xs text-slate-500 mr-2">{m.code}</span>
+                          {m.name}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono">{m.issuesCount}</td>
+                        <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                          <p className="font-semibold text-slate-900">
+                            {formatLengthFt(m.issL.toFixed(4), precision)}
+                          </p>
+                          <p className="text-xs font-medium text-slate-600">
+                            {formatWeightG(m.issW.toFixed(4))}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                          <p className="font-semibold text-emerald-700">
+                            {formatLengthFt(m.retL.toFixed(4), precision)}
+                          </p>
+                          <p className="text-xs font-medium text-emerald-700/80">
+                            {formatWeightG(m.retW.toFixed(4))}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
+                          <p className="font-bold text-[#B85D32]">
+                            {formatLengthFt(m.netL.toFixed(4), precision)}
+                          </p>
+                          <p className="text-xs font-semibold text-[#9F4D27]">
+                            {formatWeightG(m.netW.toFixed(4))}
+                          </p>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader className="border-b border-[#E7E2DA]">
@@ -358,18 +631,18 @@ export function EmployeeHistoryClient({
                 <option value="issue">Issues Only</option>
                 <option value="return">Returns Only</option>
               </Select>
-              <Input
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-9 w-36 text-xs"
-              />
-              <Input
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-9 w-36 text-xs"
-              />
+              <Select
+                value={siteFilter}
+                onChange={(e) => setSiteFilter(e.target.value)}
+                className="h-9 w-40 text-xs"
+              >
+                <option value="all">All Sites</option>
+                {siteOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </Select>
             </div>
           </div>
         </CardHeader>
@@ -385,6 +658,7 @@ export function EmployeeHistoryClient({
                   <tr>
                     <th className="px-4 py-3 font-semibold">Date/Time</th>
                     <th className="px-4 py-3 font-semibold">Type</th>
+                    <th className="px-4 py-3 font-semibold">Site</th>
                     <th className="px-4 py-3 font-semibold">Material Specification</th>
                     <th className="px-4 py-3 font-semibold text-right">Weight</th>
                     <th className="px-4 py-3 font-semibold text-right">Length</th>
@@ -403,6 +677,7 @@ export function EmployeeHistoryClient({
                           {row.type === 'issue' ? 'ISSUE' : 'RETURN'}
                         </Badge>
                       </td>
+                      <td className="px-4 py-3 text-xs font-medium text-slate-800">{row.siteName}</td>
                       <td className="px-4 py-3 text-xs text-slate-700">{row.pipeLabel}</td>
                       <td className="px-4 py-3 text-right font-mono text-xs">
                         {formatWeightG(row.weightG)}

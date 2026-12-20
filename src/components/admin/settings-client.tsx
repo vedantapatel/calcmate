@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, CheckCircle2, AlertCircle, Trash2, AlertTriangle } from 'lucide-react';
 import { resetAllEntryDataAction, updateAppSettingsAction } from '@/lib/actions/admin';
-import type { AppSettings } from '@/lib/supabase/types';
+import type { AppSettings, EmployeeHistoryViewMode } from '@/lib/supabase/types';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
@@ -25,6 +25,16 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
   const [restockReturnsToRoll, setRestockReturnsToRoll] = useState(
     initialSettings.restock_returns_to_roll ?? true
   );
+  const [requireRollSelection, setRequireRollSelection] = useState(
+    initialSettings.require_roll_selection ?? false
+  );
+  const [employeeHistoryMaxDays, setEmployeeHistoryMaxDays] = useState(
+    String(initialSettings.employee_history_max_days ?? 0)
+  );
+  const [employeeHistoryViewMode, setEmployeeHistoryViewMode] =
+    useState<EmployeeHistoryViewMode>(
+      initialSettings.employee_history_view_mode ?? 'both'
+    );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -48,6 +58,9 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
       return_tolerance_g: returnTolerance,
       display_precision_ft: Number(displayPrecision),
       restock_returns_to_roll: restockReturnsToRoll,
+      require_roll_selection: requireRollSelection,
+      employee_history_max_days: Number(employeeHistoryMaxDays),
+      employee_history_view_mode: employeeHistoryViewMode,
     });
 
     setSaving(false);
@@ -175,6 +188,70 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
               </span>
             </div>
           </label>
+
+          <label className="flex items-start gap-3 rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-3.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={requireRollSelection}
+              onChange={(e) => setRequireRollSelection(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-[#B85D32]"
+            />
+            <div className="space-y-0.5">
+              <span className="block text-xs font-semibold text-slate-800">
+                Make Roll Selection Compulsory on Issue
+              </span>
+              <span className="block text-[11px] text-slate-500">
+                When enabled, selecting a roll is compulsory when issuing any material that has available rolls. When disabled, roll selection stays optional.
+              </span>
+            </div>
+          </label>
+
+          <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                Employee History Access Control
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Control how far back employees can view their history and whether they can see site-wise, material-wise, or both views
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  Allowed History Duration
+                </label>
+                <Select
+                  value={employeeHistoryMaxDays}
+                  onChange={(e) => setEmployeeHistoryMaxDays(e.target.value)}
+                >
+                  <option value="0">All Time (No Limit)</option>
+                  <option value="1">Today Only (1 Day)</option>
+                  <option value="7">Last 7 Days</option>
+                  <option value="15">Last 15 Days</option>
+                  <option value="30">Last 30 Days</option>
+                  <option value="90">Last 90 Days</option>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700">
+                  Allowed History View Type
+                </label>
+                <Select
+                  value={employeeHistoryViewMode}
+                  onChange={(e) =>
+                    setEmployeeHistoryViewMode(
+                      e.target.value as EmployeeHistoryViewMode
+                    )
+                  }
+                >
+                  <option value="both">Both (Site-wise &amp; Material-wise)</option>
+                  <option value="site_wise">Site-wise Only</option>
+                  <option value="material_wise">Material-wise Only</option>
+                </Select>
+              </div>
+            </div>
+          </div>
 
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">

@@ -37,6 +37,7 @@ interface IssueClientProps {
   precision: number;
   initialSiteName?: string;
   lockSiteName?: boolean;
+  requireRollSelection?: boolean;
   onSuccess?: () => void;
   initialParams?: {
     pipeId?: string;
@@ -58,6 +59,7 @@ export function IssueClient({
   precision,
   initialSiteName = '',
   lockSiteName = false,
+  requireRollSelection = false,
   onSuccess,
   initialParams,
 }: IssueClientProps) {
@@ -228,10 +230,16 @@ export function IssueClient({
     return null;
   }, [selectedRoll, preview, precision]);
 
+  const rollRequired = requireRollSelection && availableRolls.length > 0;
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!siteName.trim() || siteName.trim().length < 2) {
       setError('Site name is compulsory (minimum 2 characters).');
+      return;
+    }
+    if (rollRequired && !rollId) {
+      setError('Please select a roll (Roll selection is compulsory in Settings).');
       return;
     }
     if (!preview || !preview.ok) {
@@ -489,13 +497,18 @@ export function IssueClient({
           {availableRolls.length > 0 && (
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
-                Select Roll (Auto-deducts from chosen roll)
+                {rollRequired
+                  ? 'Select Roll * (Compulsory — Auto-deducts from chosen roll)'
+                  : 'Select Roll (Optional — Auto-deducts from chosen roll)'}
               </label>
               <Select
+                required={rollRequired}
                 value={rollId}
                 onChange={(e) => setRollId(e.target.value)}
               >
-                <option value="">No specific roll</option>
+                <option value="" disabled={rollRequired}>
+                  {rollRequired ? 'Choose a roll...' : 'No specific roll'}
+                </option>
                 {availableRolls.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.roll_name} — Remaining:{' '}
@@ -713,6 +726,7 @@ export function IssueClient({
               !preview ||
               !preview.ok ||
               Boolean(rollLimitError) ||
+              (rollRequired && !rollId) ||
               !employeeId ||
               !pipeId
             }
