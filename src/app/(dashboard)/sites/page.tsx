@@ -1,8 +1,8 @@
 import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
 import {
+  computeIssuesWithBalances,
   getAllEmployees,
   getAllSites,
-  getIssuesWithBalances,
   getPipesWithActiveCalibration,
 } from '@/lib/supabase/queries';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
@@ -11,39 +11,38 @@ import { SitesClient } from '@/components/sites/sites-client';
 import { FadeInSlide } from '@/components/ui/motion-primitives';
 
 export default async function SitesPage() {
-  const [ctx, sites, employees, pipes, openIssues] = await Promise.all([
+  const configured = isServerSupabaseConfigured();
+  const supabase = configured ? await createClient() : null;
+
+  const [ctx, sites, employees, pipes, issRes, retRes] = await Promise.all([
     requireAuth(['admin', 'operator', 'viewer']),
     getAllSites(),
     getAllEmployees(),
     getPipesWithActiveCalibration(),
-    getIssuesWithBalances(),
+    supabase
+      ? supabase
+          .from('issue_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(500)
+          .returns<IssueTransaction[]>()
+      : Promise.resolve({ data: [] as IssueTransaction[] }),
+    supabase
+      ? supabase
+          .from('return_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(500)
+          .returns<ReturnTransaction[]>()
+      : Promise.resolve({ data: [] as ReturnTransaction[] }),
   ]);
 
   const settings = ctx.settings || DEFAULT_APP_SETTINGS;
   const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
 
-  let issues: IssueTransaction[] = [];
-  let returns: ReturnTransaction[] = [];
-
-  if (isServerSupabaseConfigured()) {
-    const supabase = await createClient();
-    const [{ data: iss }, { data: ret }] = await Promise.all([
-      supabase
-        .from('issue_transactions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(500)
-        .returns<IssueTransaction[]>(),
-      supabase
-        .from('return_transactions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(500)
-        .returns<ReturnTransaction[]>(),
-    ]);
-    issues = iss || [];
-    returns = ret || [];
-  }
+  const issues = issRes.data || [];
+  const returns = retRes.data || [];
+  const openIssues = computeIssuesWithBalances(issues, returns);
 
   return (
     <div className="space-y-6">

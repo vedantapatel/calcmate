@@ -5,29 +5,32 @@ import { ReportsClient } from '@/components/reports/reports-client';
 import { FadeInSlide } from '@/components/ui/motion-primitives';
 
 export default async function ReportsPage() {
-  const ctx = await requireAuth(['admin', 'operator', 'viewer']);
+  const configured = isServerSupabaseConfigured();
+  const supabase = configured ? await createClient() : null;
+
+  const [ctx, issRes, retRes] = await Promise.all([
+    requireAuth(['admin', 'operator', 'viewer']),
+    supabase
+      ? supabase
+          .from('issue_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(1000)
+          .returns<IssueTransaction[]>()
+      : Promise.resolve({ data: [] as IssueTransaction[] }),
+    supabase
+      ? supabase
+          .from('return_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(1000)
+          .returns<ReturnTransaction[]>()
+      : Promise.resolve({ data: [] as ReturnTransaction[] }),
+  ]);
+
   const settings = ctx?.settings || DEFAULT_APP_SETTINGS;
-
-  let issues: IssueTransaction[] = [];
-  let returns: ReturnTransaction[] = [];
-
-  if (isServerSupabaseConfigured()) {
-    const supabase = await createClient();
-    const [{ data: iss }, { data: ret }] = await Promise.all([
-      supabase
-        .from('issue_transactions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .returns<IssueTransaction[]>(),
-      supabase
-        .from('return_transactions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .returns<ReturnTransaction[]>(),
-    ]);
-    issues = iss || [];
-    returns = ret || [];
-  }
+  const issues = issRes.data || [];
+  const returns = retRes.data || [];
 
   return (
     <div className="space-y-6">

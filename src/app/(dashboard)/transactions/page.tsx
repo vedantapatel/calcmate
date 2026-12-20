@@ -1,8 +1,8 @@
 import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
 import {
+  computeIssuesWithBalances,
   getAllEmployees,
   getAllSites,
-  getIssuesWithBalances,
   getPipesWithActiveCalibration,
 } from '@/lib/supabase/queries';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
@@ -18,12 +18,30 @@ export default async function MaterialTransactionsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const [ctx, employees, pipes, sites, openIssues, params] = await Promise.all([
+  const configured = isServerSupabaseConfigured();
+  const supabase = configured ? await createClient() : null;
+
+  const [ctx, employees, pipes, sites, issRes, retRes, params] = await Promise.all([
     requireAuth(['admin', 'operator', 'viewer']),
     getAllEmployees(),
     getPipesWithActiveCalibration(),
     getAllSites(),
-    getIssuesWithBalances(),
+    supabase
+      ? supabase
+          .from('issue_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(500)
+          .returns<IssueTransaction[]>()
+      : Promise.resolve({ data: [] as IssueTransaction[] }),
+    supabase
+      ? supabase
+          .from('return_transactions')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(500)
+          .returns<ReturnTransaction[]>()
+      : Promise.resolve({ data: [] as ReturnTransaction[] }),
     searchParams,
   ]);
 
@@ -31,28 +49,9 @@ export default async function MaterialTransactionsPage({
   const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
   const isAdmin = ctx.profile.role === 'admin';
 
-  let issues: IssueTransaction[] = [];
-  let returns: ReturnTransaction[] = [];
-
-  if (isServerSupabaseConfigured()) {
-    const supabase = await createClient();
-    const [{ data: iss }, { data: ret }] = await Promise.all([
-      supabase
-        .from('issue_transactions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(500)
-        .returns<IssueTransaction[]>(),
-      supabase
-        .from('return_transactions')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(500)
-        .returns<ReturnTransaction[]>(),
-    ]);
-    issues = iss || [];
-    returns = ret || [];
-  }
+  const issues = issRes.data || [];
+  const returns = retRes.data || [];
+  const openIssues = computeIssuesWithBalances(issues, returns);
 
   const materialTypes: Record<string, string | null> = {};
   for (const p of pipes) {

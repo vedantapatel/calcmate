@@ -65,6 +65,49 @@ export async function getAllEmployees(): Promise<Employee[]> {
   return data || [];
 }
 
+export function computeIssuesWithBalances(
+  issues: IssueTransaction[],
+  returns: ReturnTransaction[]
+): IssueWithBalance[] {
+  const postedIssues = issues.filter((i) => i.status === 'posted');
+  if (postedIssues.length === 0) return [];
+
+  const returnSums = new Map<string, { weightG: Decimal; lengthFt: Decimal }>();
+  for (const r of returns) {
+    if (r.status !== 'posted') continue;
+    const prev = returnSums.get(r.issue_transaction_id) || {
+      weightG: new Decimal(0),
+      lengthFt: new Decimal(0),
+    };
+    returnSums.set(r.issue_transaction_id, {
+      weightG: prev.weightG.plus(r.returned_weight_g),
+      lengthFt: prev.lengthFt.plus(r.returned_length_ft),
+    });
+  }
+
+  return postedIssues.map((issue) => {
+    const sums = returnSums.get(issue.id) || {
+      weightG: new Decimal(0),
+      lengthFt: new Decimal(0),
+    };
+    const remWeight = Decimal.max(
+      new Decimal(0),
+      new Decimal(issue.net_weight_g).minus(sums.weightG)
+    );
+    const remLen = Decimal.max(
+      new Decimal(0),
+      new Decimal(issue.calculated_length_ft).minus(sums.lengthFt)
+    );
+    return {
+      ...issue,
+      returned_weight_g: sums.weightG.toFixed(4),
+      returned_length_ft: sums.lengthFt.toFixed(4),
+      remaining_weight_g: remWeight.toFixed(4),
+      remaining_length_ft: remLen.toFixed(4),
+    };
+  });
+}
+
 export async function getIssuesWithBalances(
   employeeId?: string
 ): Promise<IssueWithBalance[]> {
@@ -92,39 +135,7 @@ export async function getIssuesWithBalances(
     .eq('status', 'posted')
     .returns<ReturnTransaction[]>();
 
-  const returnSums = new Map<string, { weightG: Decimal; lengthFt: Decimal }>();
-  for (const r of returns || []) {
-    const prev = returnSums.get(r.issue_transaction_id) || {
-      weightG: new Decimal(0),
-      lengthFt: new Decimal(0),
-    };
-    returnSums.set(r.issue_transaction_id, {
-      weightG: prev.weightG.plus(r.returned_weight_g),
-      lengthFt: prev.lengthFt.plus(r.returned_length_ft),
-    });
-  }
-
-  return issues.map((issue) => {
-    const sums = returnSums.get(issue.id) || {
-      weightG: new Decimal(0),
-      lengthFt: new Decimal(0),
-    };
-    const remWeight = Decimal.max(
-      new Decimal(0),
-      new Decimal(issue.net_weight_g).minus(sums.weightG)
-    );
-    const remLen = Decimal.max(
-      new Decimal(0),
-      new Decimal(issue.calculated_length_ft).minus(sums.lengthFt)
-    );
-    return {
-      ...issue,
-      returned_weight_g: sums.weightG.toFixed(4),
-      returned_length_ft: sums.lengthFt.toFixed(4),
-      remaining_weight_g: remWeight.toFixed(4),
-      remaining_length_ft: remLen.toFixed(4),
-    };
-  });
+  return computeIssuesWithBalances(issues, returns || []);
 }
 
 export async function getDashboardStats() {

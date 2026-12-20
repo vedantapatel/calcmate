@@ -11,18 +11,17 @@ export default async function EmployeesPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const [ctx, employees, params] = await Promise.all([
+  const [ctx, employees, allUsers, params] = await Promise.all([
     requireAuth(['admin', 'operator', 'viewer']),
     getAllEmployees(),
+    getAllUserProfiles(),
     searchParams,
   ]);
 
   const isAdmin = ctx.profile.role === 'admin';
   const canEditEmployees = ['admin', 'operator'].includes(ctx.profile.role);
 
-  const users = isAdmin
-    ? await getAllUserProfiles(ctx.profile.organization_id)
-    : [];
+  const users = isAdmin ? allUsers : [];
   const hasServiceRoleKey = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
   const initialTab: TeamTab =
     params.tab === 'users' && isAdmin ? 'users' : 'employees';

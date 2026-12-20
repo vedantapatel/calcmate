@@ -18,9 +18,9 @@ export function FadeInSlide({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, delay, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.14, delay: Math.min(delay, 0.05), ease: [0.22, 1, 0.36, 1] }}
       className={className}
     >
       {children}
@@ -43,7 +43,7 @@ export function StaggerContainer({
         hidden: {},
         visible: {
           transition: {
-            staggerChildren: 0.05,
+            staggerChildren: 0.02,
           },
         },
       }}

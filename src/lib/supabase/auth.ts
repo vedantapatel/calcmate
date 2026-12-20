@@ -28,42 +28,49 @@ export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
   }
 
   const supabase = await createClient();
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
+  const { data: claimsData, error: authError } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub;
 
-  if (authError || !user) {
+  if (authError || !userId) {
     return null;
   }
 
-  const { data: profile } = await supabase
+  type JoinedProfile = UserProfile & {
+    organization:
+      | (Organization & {
+          settings: AppSettings | AppSettings[] | null;
+        })
+      | null;
+  };
+
+  const { data: rawProfile } = await supabase
     .from('user_profiles')
-    .select('*')
-    .eq('id', user.id)
-    .single<UserProfile>();
+    .select(
+      `
+      *,
+      organization:organizations (
+        id, org_code, org_name, created_by, created_at,
+        settings:app_settings (*)
+      )
+    `
+    )
+    .eq('id', userId)
+    .single<JoinedProfile>();
 
-  if (!profile || profile.status !== 'active') {
+  if (!rawProfile || rawProfile.status !== 'active') {
     return null;
   }
 
+  const { organization: orgWithSettings, ...profile } = rawProfile;
   let organization: Organization | null = null;
   let settings: AppSettings | null = null;
-  if (profile.organization_id) {
-    const [{ data: org }, { data: orgSettings }] = await Promise.all([
-      supabase
-        .from('organizations')
-        .select('id, org_code, org_name, created_by, created_at')
-        .eq('id', profile.organization_id)
-        .single<Organization>(),
-      supabase
-        .from('app_settings')
-        .select('*')
-        .eq('organization_id', profile.organization_id)
-        .maybeSingle<AppSettings>(),
-    ]);
-    organization = org || null;
-    settings = orgSettings || null;
+
+  if (orgWithSettings) {
+    const { settings: embeddedSettings, ...orgData } = orgWithSettings;
+    organization = orgData;
+    settings = Array.isArray(embeddedSettings)
+      ? embeddedSettings[0] || null
+      : embeddedSettings || null;
   }
 
   const resolvedSettings: AppSettings = {
@@ -71,9 +78,14 @@ export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
     business_name: organization?.org_name || DEFAULT_APP_SETTINGS.business_name,
   };
 
+  const claimEmail =
+    typeof claimsData?.claims?.email === 'string'
+      ? claimsData.claims.email
+      : undefined;
+
   return {
-    userId: user.id,
-    email: user.email || profile.email,
+    userId,
+    email: claimEmail || profile.email,
     profile,
     organization,
     settings: resolvedSettings,
