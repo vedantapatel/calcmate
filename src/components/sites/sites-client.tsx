@@ -1,0 +1,892 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  MapPin,
+  Plus,
+  Search,
+  ArrowUpRight,
+  RotateCcw,
+  X,
+  AlertCircle,
+  PackageCheck,
+} from 'lucide-react';
+import {
+  createSiteAction,
+  deleteSiteAction,
+  deleteSiteEntryAction,
+} from '@/lib/actions/sites';
+import type {
+  Employee,
+  IssueTransaction,
+  IssueWithBalance,
+  PipeWithActiveCalibration,
+  ReturnTransaction,
+  Site,
+} from '@/lib/supabase/types';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input, Textarea } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { IssueClient } from '@/components/transactions/issue-client';
+import { ReturnClient } from '@/components/transactions/return-client';
+import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
+
+interface SitesClientProps {
+  initialSites: Site[];
+  employees: Employee[];
+  pipes: PipeWithActiveCalibration[];
+  openIssues: IssueWithBalance[];
+  issues: IssueTransaction[];
+  returns: ReturnTransaction[];
+  returnToleranceG: string;
+  timezone: string;
+  precision: number;
+  canTransact: boolean;
+}
+
+export function SitesClient({
+  initialSites,
+  employees,
+  pipes,
+  openIssues,
+  issues: initialIssues,
+  returns,
+  returnToleranceG,
+  timezone,
+  precision,
+  canTransact,
+}: SitesClientProps) {
+  const router = useRouter();
+  const [addedSites, setAddedSites] = useState<Site[]>([]);
+  const [deletedSiteNames, setDeletedSiteNames] = useState<Set<string>>(new Set());
+  const [deletedIssueIds, setDeletedIssueIds] = useState<Set<string>>(new Set());
+
+  const sites = useMemo(() => {
+    const map = new Map<string, Site>();
+    for (const s of initialSites) {
+      if (!deletedSiteNames.has(s.site_name)) map.set(s.site_name, s);
+    }
+    for (const s of addedSites) {
+      if (!deletedSiteNames.has(s.site_name)) map.set(s.site_name, s);
+    }
+    return Array.from(map.values());
+  }, [initialSites, addedSites, deletedSiteNames]);
+
+  const issues = useMemo(
+    () =>
+      initialIssues.filter(
+        (i) =>
+          !deletedIssueIds.has(i.id) &&
+          !deletedSiteNames.has(i.site_name || '')
+      ),
+    [initialIssues, deletedIssueIds, deletedSiteNames]
+  );
+  const [search, setSearch] = useState('');
+
+  const allSiteNames = useMemo(() => {
+    const map = new Map<string, { name: string; location: string | null }>();
+    for (const s of sites) {
+      map.set(s.site_name, { name: s.site_name, location: s.location });
+    }
+    for (const i of issues) {
+      if (i.site_name && !map.has(i.site_name)) {
+        map.set(i.site_name, { name: i.site_name, location: null });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [sites, issues]);
+
+  const [selectedSite, setSelectedSite] = useState<string>(
+    allSiteNames[0]?.name || ''
+  );
+
+  // Add site modal
+  const [addSiteOpen, setAddSiteOpen] = useState(false);
+  const [newSiteName, setNewSiteName] = useState('');
+  const [newLocation, setNewLocation] = useState('');
+  const [newNotes, setNewNotes] = useState('');
+  const [siteSaving, setSiteSaving] = useState(false);
+  const [siteError, setSiteError] = useState<string | null>(null);
+
+  // Direct Issue / Return modal inside selected site
+  const [directModal, setDirectModal] = useState<'issue' | 'return' | null>(null);
+
+  // Delete confirmation modal (for site or entry)
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'site'; siteName: string }
+    | { kind: 'entry'; issueId: string; txNumber: string }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const pipeTypeMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of pipes) {
+      m.set(p.id, p.material_type || '—');
+    }
+    return m;
+  }, [pipes]);
+
+  const returnsByIssue = useMemo(() => {
+    const m = new Map<string, ReturnTransaction[]>();
+    for (const r of returns) {
+      if (r.status !== 'posted') continue;
+      const arr = m.get(r.issue_transaction_id) || [];
+      arr.push(r);
+      m.set(r.issue_transaction_id, arr);
+    }
+    return m;
+  }, [returns]);
+
+  const filteredSiteList = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allSiteNames.filter(
+      (s) =>
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        (s.location || '').toLowerCase().includes(q)
+    );
+  }, [allSiteNames, search]);
+
+  const siteEntries = useMemo(() => {
+    if (!selectedSite) return [];
+    return issues
+      .filter((i) => (i.site_name || '') === selectedSite)
+      .map((i) => {
+        const issueReturns = returnsByIssue.get(i.id) || [];
+        const returnedWeightG = issueReturns.reduce(
+          (sum, r) => sum + Number(r.returned_weight_g),
+          0
+        );
+        const returnedLengthFt = issueReturns.reduce(
+          (sum, r) => sum + Number(r.returned_length_ft),
+          0
+        );
+        const returnCount = issueReturns.length;
+        const entryStatus: 'pending' | 'complete' | 'reversed' =
+          i.status === 'reversed'
+            ? 'reversed'
+            : returnCount === 0
+              ? 'pending'
+              : 'complete';
+
+        return {
+          id: i.id,
+          txNumber: i.transaction_number,
+          employeeId: i.employee_id,
+          employeeName: i.employee_name_snapshot,
+          pipeId: i.pipe_specification_id,
+          pipeLabel: `${i.pipe_code_snapshot} · ${i.pipe_name_snapshot}`,
+          materialType: pipeTypeMap.get(i.pipe_specification_id) || '—',
+          issuedWeightG: Number(i.net_weight_g),
+          issuedLengthFt: Number(i.calculated_length_ft),
+          returnedWeightG,
+          returnedLengthFt,
+          returnCount,
+          entryStatus,
+          status: i.status,
+          createdAt: i.created_at,
+        };
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [issues, selectedSite, returnsByIssue, pipeTypeMap]);
+
+  const siteTotals = useMemo(() => {
+    let totalIssuedG = 0;
+    let totalIssuedFt = 0;
+    let totalReturnedG = 0;
+    let totalReturnedFt = 0;
+    let pendingCount = 0;
+
+    const byMaterial = new Map<
+      string,
+      {
+        pipeLabel: string;
+        materialType: string;
+        issuedG: number;
+        issuedFt: number;
+        returnedG: number;
+        returnedFt: number;
+      }
+    >();
+
+    for (const e of siteEntries) {
+      if (e.status === 'reversed') continue;
+      totalIssuedG += e.issuedWeightG;
+      totalIssuedFt += e.issuedLengthFt;
+      totalReturnedG += e.returnedWeightG;
+      totalReturnedFt += e.returnedLengthFt;
+      if (e.entryStatus === 'pending') pendingCount += 1;
+
+      const prev = byMaterial.get(e.pipeId) || {
+        pipeLabel: e.pipeLabel,
+        materialType: e.materialType,
+        issuedG: 0,
+        issuedFt: 0,
+        returnedG: 0,
+        returnedFt: 0,
+      };
+      byMaterial.set(e.pipeId, {
+        ...prev,
+        issuedG: prev.issuedG + e.issuedWeightG,
+        issuedFt: prev.issuedFt + e.issuedLengthFt,
+        returnedG: prev.returnedG + e.returnedWeightG,
+        returnedFt: prev.returnedFt + e.returnedLengthFt,
+      });
+    }
+
+    return {
+      entryCount: siteEntries.length,
+      pendingCount,
+      totalIssuedG,
+      totalIssuedFt,
+      totalReturnedG,
+      totalReturnedFt,
+      netG: Math.max(0, totalIssuedG - totalReturnedG),
+      netFt: Math.max(0, totalIssuedFt - totalReturnedFt),
+      materials: Array.from(byMaterial.values()).sort((a, b) =>
+        a.pipeLabel.localeCompare(b.pipeLabel)
+      ),
+    };
+  }, [siteEntries]);
+
+  async function handleCreateSite(e: React.FormEvent) {
+    e.preventDefault();
+    setSiteSaving(true);
+    setSiteError(null);
+
+    const res = await createSiteAction({
+      site_name: newSiteName,
+      location: newLocation,
+      notes: newNotes,
+    });
+
+    setSiteSaving(false);
+    if (!res.ok) {
+      setSiteError(res.error);
+      return;
+    }
+
+    setAddedSites((prev) => [...prev, res.data]);
+    setDeletedSiteNames((prev) => {
+      const next = new Set(prev);
+      next.delete(res.data.site_name);
+      return next;
+    });
+    setSelectedSite(res.data.site_name);
+    setNewSiteName('');
+    setNewLocation('');
+    setNewNotes('');
+    setAddSiteOpen(false);
+    router.refresh();
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+
+    if (deleteTarget.kind === 'site') {
+      const targetName = deleteTarget.siteName;
+      const res = await deleteSiteAction(targetName);
+      setDeleting(false);
+      if (!res.ok) {
+        setDeleteError(res.error);
+        return;
+      }
+      setDeletedSiteNames((prev) => new Set(prev).add(targetName));
+      if (selectedSite === targetName) {
+        const nextSite =
+          sites.find((s) => s.site_name !== targetName)?.site_name ||
+          issues.find((i) => i.site_name && i.site_name !== targetName)?.site_name ||
+          '';
+        setSelectedSite(nextSite);
+      }
+      setDeleteTarget(null);
+      router.refresh();
+    } else {
+      const targetId = deleteTarget.issueId;
+      const res = await deleteSiteEntryAction(targetId);
+      setDeleting(false);
+      if (!res.ok) {
+        setDeleteError(res.error);
+        return;
+      }
+      setDeletedIssueIds((prev) => new Set(prev).add(targetId));
+      setDeleteTarget(null);
+      router.refresh();
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Site Selector Sidebar Card */}
+        <Card className="lg:col-span-4 xl:col-span-3">
+          <CardHeader className="border-b border-[#E7E2DA] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="text-base">Sites ({allSiteNames.length})</CardTitle>
+              {canTransact && (
+                <Button size="sm" onClick={() => setAddSiteOpen(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Site
+                </Button>
+              )}
+            </div>
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-3" />
+              <Input
+                placeholder="Search site..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="h-9 pl-8 text-xs"
+              />
+            </div>
+          </CardHeader>
+          <CardContent className="p-2 max-h-[420px] overflow-y-auto space-y-1">
+            {filteredSiteList.length === 0 ? (
+              <p className="p-4 text-xs text-slate-500 text-center">
+                No sites found. Add a site or issue material with a site name.
+              </p>
+            ) : (
+              filteredSiteList.map((s) => {
+                const active = selectedSite === s.name;
+                return (
+                  <div
+                    key={s.name}
+                    className={`flex items-center justify-between gap-1 rounded-xl transition-colors ${
+                      active
+                        ? 'bg-slate-900 text-white shadow-sm'
+                        : 'text-slate-700 hover:bg-[#F3EFE9]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSite(s.name)}
+                      className="flex-1 min-w-0 flex items-start gap-2.5 px-3 py-2.5 text-left cursor-pointer"
+                    >
+                      <MapPin
+                        className={`h-4 w-4 mt-0.5 shrink-0 ${
+                          active ? 'text-[#E38B5B]' : 'text-slate-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold truncate">{s.name}</p>
+                        {s.location && (
+                          <p
+                            className={`text-[11px] truncate ${
+                              active ? 'text-slate-300' : 'text-slate-500'
+                            }`}
+                          >
+                            {s.location}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                    {canTransact && (
+                      <button
+                        type="button"
+                        title={`Delete site ${s.name}`}
+                        aria-label={`Delete site ${s.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteError(null);
+                          setDeleteTarget({ kind: 'site', siteName: s.name });
+                        }}
+                        className={`mr-2 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                          active
+                            ? 'text-slate-300 hover:text-red-300 hover:bg-white/10'
+                            : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
+                        }`}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Selected Site Data Panel */}
+        <div className="lg:col-span-8 xl:col-span-9 space-y-5 min-w-0">
+          {!selectedSite ? (
+            <Card className="border-dashed border-[#D9C7B8]">
+              <CardContent className="py-14 text-center space-y-2">
+                <MapPin className="h-8 w-8 mx-auto text-slate-300" />
+                <p className="text-sm font-semibold text-slate-800">No Site Selected</p>
+                <p className="text-xs text-slate-500">
+                  Select a site from the left or click &ldquo;Add Site&rdquo; to begin tracking site-wise material issues and returns.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <>
+              {/* Site Header & Direct Issue / Return Buttons */}
+              <Card>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <MapPin className="h-5 w-5 text-[#B85D32]" />
+                      <CardTitle className="text-xl">{selectedSite}</CardTitle>
+                    </div>
+                    <CardDescription className="mt-0.5">
+                      Site-wise material calculation, direct issue/return, and pending/complete status
+                    </CardDescription>
+                  </div>
+                  {canTransact && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setDirectModal('issue')}
+                      >
+                        <ArrowUpRight className="h-4 w-4" />
+                        Direct Issue to Site
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setDirectModal('return')}
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        Direct Return from Site
+                      </Button>
+                    </div>
+                  )}
+                </CardHeader>
+              </Card>
+
+              {/* Site Calculation Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Card>
+                  <CardContent className="p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Pending Returns
+                    </p>
+                    <p className="font-mono text-2xl font-bold text-amber-700 mt-1">
+                      {siteTotals.pendingCount}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      of {siteTotals.entryCount} entries
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Total Issued
+                    </p>
+                    <p className="font-mono text-lg font-bold text-slate-900 mt-1">
+                      {formatLengthFt(siteTotals.totalIssuedFt, precision)}
+                    </p>
+                    <p className="font-mono text-xs text-slate-500">
+                      {formatWeightG(siteTotals.totalIssuedG)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Total Returned
+                    </p>
+                    <p className="font-mono text-lg font-bold text-emerald-700 mt-1">
+                      {formatLengthFt(siteTotals.totalReturnedFt, precision)}
+                    </p>
+                    <p className="font-mono text-xs text-slate-500">
+                      {formatWeightG(siteTotals.totalReturnedG)}
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Net Used at Site
+                    </p>
+                    <p className="font-mono text-lg font-bold text-[#9F4D27] mt-1">
+                      {formatLengthFt(siteTotals.netFt, precision)}
+                    </p>
+                    <p className="font-mono text-xs text-slate-500">
+                      {formatWeightG(siteTotals.netG)}
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* Material-wise Calculation Breakdown */}
+              <Card>
+                <CardHeader className="border-b border-[#E7E2DA]">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <PackageCheck className="h-4 w-4 text-[#B85D32]" />
+                    Material-wise Calculation ({selectedSite})
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                  {siteTotals.materials.length === 0 ? (
+                    <p className="p-6 text-xs text-slate-500 text-center">
+                      No materials issued to this site yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-[#FAF8F5] uppercase text-slate-500 border-b border-[#E7E2DA]">
+                          <tr>
+                            <th className="px-4 py-2.5 font-semibold">Material</th>
+                            <th className="px-4 py-2.5 font-semibold">Type of Material</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">Issued</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">Returned</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">Net Used</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E7E2DA]">
+                          {siteTotals.materials.map((m) => {
+                            const netFt = Math.max(0, m.issuedFt - m.returnedFt);
+                            const netG = Math.max(0, m.issuedG - m.returnedG);
+                            return (
+                              <tr key={m.pipeLabel}>
+                                <td className="px-4 py-2.5 font-medium text-slate-800">
+                                  {m.pipeLabel}
+                                </td>
+                                <td className="px-4 py-2.5 text-slate-600">
+                                  {m.materialType}
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono">
+                                  {formatLengthFt(m.issuedFt, precision)} ({formatWeightG(m.issuedG, 0)})
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono text-emerald-700">
+                                  {formatLengthFt(m.returnedFt, precision)} ({formatWeightG(m.returnedG, 0)})
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-mono font-semibold text-[#9F4D27]">
+                                  {formatLengthFt(netFt, precision)} ({formatWeightG(netG, 0)})
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* Site Issue & Return Entries Table */}
+              <Card>
+                <CardHeader className="border-b border-[#E7E2DA]">
+                  <CardTitle className="text-base">
+                    Site Material Entries ({siteEntries.length})
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                  {siteEntries.length === 0 ? (
+                    <p className="p-8 text-xs text-slate-500 text-center">
+                      No entries for this site yet. Click &ldquo;Direct Issue to Site&rdquo; above to add the first material issue.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
+                          <tr>
+                            <th className="px-4 py-3 font-semibold">Date/Time</th>
+                            <th className="px-4 py-3 font-semibold">Employee</th>
+                            <th className="px-4 py-3 font-semibold">Material</th>
+                            <th className="px-4 py-3 font-semibold text-right">Issue</th>
+                            <th className="px-4 py-3 font-semibold text-right">Return</th>
+                            <th className="px-4 py-3 font-semibold">Status</th>
+                            {canTransact && (
+                              <th className="px-4 py-3 font-semibold text-right">Delete</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E7E2DA]">
+                          {siteEntries.map((row) => (
+                            <tr key={row.id} className="hover:bg-[#FAF8F5]/60">
+                              <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                                {formatDateTimeInTz(row.createdAt, timezone)}
+                              </td>
+                              <td className="px-4 py-3 text-xs font-medium">
+                                <Link
+                                  href={`/employees/${row.employeeId}`}
+                                  className="hover:text-[#B85D32] hover:underline"
+                                >
+                                  {row.employeeName}
+                                </Link>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700">
+                                {row.pipeLabel}
+                              </td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <p className="font-mono font-semibold text-xs text-slate-900">
+                                  {formatLengthFt(row.issuedLengthFt, precision)}
+                                </p>
+                                <p className="font-mono text-[11px] text-slate-500">
+                                  {formatWeightG(row.issuedWeightG)}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                {row.returnCount > 0 ? (
+                                  <div>
+                                    <p className="font-mono font-semibold text-xs text-emerald-700">
+                                      {formatLengthFt(row.returnedLengthFt, precision)}
+                                    </p>
+                                    <p className="font-mono text-[11px] text-slate-500">
+                                      {formatWeightG(row.returnedWeightG)}
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="px-4 py-3">
+                                {row.entryStatus === 'reversed' ? (
+                                  <Badge variant="danger">Reversed</Badge>
+                                ) : row.entryStatus === 'pending' ? (
+                                  <Badge variant="warning">Pending</Badge>
+                                ) : (
+                                  <Badge variant="success">Complete</Badge>
+                                )}
+                              </td>
+                              {canTransact && (
+                                <td className="px-4 py-3 text-right">
+                                  <button
+                                    type="button"
+                                    title={`Delete entry ${row.txNumber}`}
+                                    aria-label={`Delete entry ${row.txNumber}`}
+                                    onClick={() => {
+                                      setDeleteError(null);
+                                      setDeleteTarget({
+                                        kind: 'entry',
+                                        issueId: row.id,
+                                        txNumber: row.txNumber,
+                                      });
+                                    }}
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Add Site Modal */}
+      <AnimatePresence>
+        {addSiteOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setAddSiteOpen(false)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <h2 className="text-lg font-bold">Add New Site</h2>
+                <button
+                  type="button"
+                  onClick={() => setAddSiteOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <form onSubmit={handleCreateSite} className="mt-4 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold">Site Name *</label>
+                  <Input
+                    required
+                    minLength={2}
+                    placeholder="e.g. Adajan Residency"
+                    value={newSiteName}
+                    onChange={(e) => setNewSiteName(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold">Location</label>
+                  <Input
+                    placeholder="Optional address or area"
+                    value={newLocation}
+                    onChange={(e) => setNewLocation(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold">Notes</label>
+                  <Textarea
+                    placeholder="Optional site notes..."
+                    value={newNotes}
+                    onChange={(e) => setNewNotes(e.target.value)}
+                  />
+                </div>
+                {siteError && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{siteError}</span>
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button type="button" variant="outline" onClick={() => setAddSiteOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={siteSaving}>
+                    {siteSaving ? 'Saving...' : 'Save Site'}
+                  </Button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Direct Site-wise Issue / Return Modal */}
+      <AnimatePresence>
+        {directModal && selectedSite && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setDirectModal(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97 }}
+              className="relative z-10 w-full max-w-4xl rounded-2xl border border-[#E7E2DA] bg-[#FAF8F5] p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-[#E7E2DA]">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {directModal === 'issue'
+                      ? `Direct Issue — ${selectedSite}`
+                      : `Direct Return — ${selectedSite}`}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Transaction will be recorded directly for {selectedSite}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDirectModal(null)}
+                  className="p-1.5 rounded-lg hover:bg-white cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {directModal === 'issue' ? (
+                <IssueClient
+                  employees={employees}
+                  pipes={pipes}
+                  sites={sites}
+                  timezone={timezone}
+                  precision={precision}
+                  initialSiteName={selectedSite}
+                  lockSiteName
+                  onSuccess={() => router.refresh()}
+                />
+              ) : (
+                <ReturnClient
+                  employees={employees}
+                  openIssues={openIssues}
+                  returnToleranceG={returnToleranceG}
+                  timezone={timezone}
+                  precision={precision}
+                  initialSiteName={selectedSite}
+                  lockSiteName
+                  onSuccess={() => router.refresh()}
+                />
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !deleting && setDeleteTarget(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <h2 className="text-lg font-bold text-slate-900">
+                  {deleteTarget.kind === 'site'
+                    ? `Delete Site "${deleteTarget.siteName}"?`
+                    : `Delete Entry "${deleteTarget.txNumber}"?`}
+                </h2>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {deleteTarget.kind === 'site'
+                  ? 'Are you sure you want to delete this site? All material issue and return entries inside this site will also be permanently deleted.'
+                  : 'Are you sure you want to delete this material entry (and any linked return records)? This action cannot be undone.'}
+              </p>
+              {deleteError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{deleteError}</span>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={deleting}
+                  onClick={handleConfirmDelete}
+                >
+                  {deleting ? 'Deleting...' : 'Confirm Delete'}
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

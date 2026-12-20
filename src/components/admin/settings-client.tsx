@@ -1,0 +1,270 @@
+'use client';
+
+import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Save, CheckCircle2, AlertCircle, Trash2, AlertTriangle } from 'lucide-react';
+import { resetAllEntryDataAction, updateAppSettingsAction } from '@/lib/actions/admin';
+import type { AppSettings } from '@/lib/supabase/types';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input, Select } from '@/components/ui/input';
+
+export function SettingsClient({ initialSettings }: { initialSettings: AppSettings }) {
+  const router = useRouter();
+  const [businessName, setBusinessName] = useState(initialSettings.business_name);
+  const [timezone, setTimezone] = useState(initialSettings.timezone);
+  const [scaleResolution, setScaleResolution] = useState(
+    String(initialSettings.scale_resolution_g ?? '')
+  );
+  const [returnTolerance, setReturnTolerance] = useState(
+    String(initialSettings.return_tolerance_g ?? '')
+  );
+  const [displayPrecision, setDisplayPrecision] = useState(
+    String(initialSettings.display_precision_ft)
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [resetOpen, setResetOpen] = useState(false);
+  const [orgPassword, setOrgPassword] = useState('');
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetToast, setResetToast] = useState<string | null>(null);
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setToast(null);
+
+    const res = await updateAppSettingsAction({
+      business_name: businessName,
+      timezone,
+      scale_resolution_g: scaleResolution,
+      return_tolerance_g: returnTolerance,
+      display_precision_ft: Number(displayPrecision),
+    });
+
+    setSaving(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setToast('Application settings updated successfully.');
+    router.refresh();
+  }
+
+  async function handleConfirmReset(e: React.FormEvent) {
+    e.preventDefault();
+    setResetting(true);
+    setResetError(null);
+    setResetToast(null);
+
+    const res = await resetAllEntryDataAction(orgPassword);
+
+    setResetting(false);
+    if (!res.ok) {
+      setResetError(res.error);
+      return;
+    }
+
+    setResetOpen(false);
+    setOrgPassword('');
+    setResetToast(
+      `All entry data reset (${res.data.deleted_issues} issue entries and ${res.data.deleted_returns} return entries deleted).`
+    );
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+    <Card>
+      <CardHeader className="border-b border-[#E7E2DA]">
+        <CardTitle>Business &amp; Scale Configuration</CardTitle>
+        <CardDescription>
+          Configure display branding, timezone, weighing scale resolution, and return tolerance
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-6">
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">Business Name</label>
+            <Input
+              required
+              value={businessName}
+              onChange={(e) => setBusinessName(e.target.value)}
+            />
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">Business Timezone</label>
+              <Select value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+                <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                <option value="UTC">UTC</option>
+                <option value="Asia/Dubai">Asia/Dubai (GST)</option>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">
+                Display Precision (ft decimals)
+              </label>
+              <Select
+                value={displayPrecision}
+                onChange={(e) => setDisplayPrecision(e.target.value)}
+              >
+                <option value="1">1 decimal (e.g. 25.5 ft)</option>
+                <option value="2">2 decimals (e.g. 25.50 ft)</option>
+                <option value="3">3 decimals (e.g. 25.500 ft)</option>
+                <option value="4">4 decimals (e.g. 25.5000 ft)</option>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">
+                Scale Resolution (g)
+              </label>
+              <Input
+                type="number"
+                step="any"
+                min="0.01"
+                required
+                value={scaleResolution}
+                onChange={(e) => setScaleResolution(e.target.value)}
+                className="font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">
+                Return Tolerance (g)
+              </label>
+              <Input
+                type="number"
+                step="any"
+                min="0"
+                required
+                value={returnTolerance}
+                onChange={(e) => setReturnTolerance(e.target.value)}
+                className="font-mono"
+              />
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {toast && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-700 flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{toast}</span>
+            </div>
+          )}
+
+          <div className="pt-2">
+            <Button type="submit" disabled={saving}>
+              <Save className="h-4 w-4" />
+              {saving ? 'Saving...' : 'Save Settings'}
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+
+    <Card className="border-red-200">
+      <CardHeader className="border-b border-red-100 bg-red-50/40">
+        <CardTitle className="text-red-800 flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 text-red-600" />
+          Reset All Entry Data
+        </CardTitle>
+        <CardDescription className="text-red-700/80">
+          Permanently delete all material issue and return entries. Employees, pipe specifications, calibrations, sites, and organisation settings will be preserved.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-6 space-y-4">
+        {resetToast && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-700 flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{resetToast}</span>
+          </div>
+        )}
+        <Button
+          type="button"
+          variant="danger"
+          onClick={() => {
+            setOrgPassword('');
+            setResetError(null);
+            setResetOpen(true);
+          }}
+        >
+          <Trash2 className="h-4 w-4" />
+          Reset All Entry Data
+        </Button>
+      </CardContent>
+    </Card>
+
+    {resetOpen && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+          onClick={() => !resetting && setResetOpen(false)}
+        />
+        <form
+          onSubmit={handleConfirmReset}
+          className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4"
+        >
+          <div className="flex items-center gap-2 text-red-700">
+            <AlertTriangle className="h-5 w-5 shrink-0" />
+            <h3 className="text-lg font-bold text-slate-900">
+              Confirm Reset All Entry Data
+            </h3>
+          </div>
+          <p className="text-xs text-slate-600">
+            This will permanently delete every material issue and return entry across the organisation. This action cannot be undone.
+          </p>
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">
+              Organisation Password *
+            </label>
+            <Input
+              type="password"
+              required
+              autoFocus
+              placeholder="Enter organisation password to confirm"
+              value={orgPassword}
+              onChange={(e) => setOrgPassword(e.target.value)}
+            />
+          </div>
+          {resetError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{resetError}</span>
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetting}
+              onClick={() => setResetOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" disabled={resetting}>
+              {resetting ? 'Resetting...' : 'Confirm Reset'}
+            </Button>
+          </div>
+        </form>
+      </div>
+    )}
+    </div>
+  );
+}

@@ -1,0 +1,240 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  LayoutDashboard,
+  Users,
+  ArrowLeftRight,
+  MapPin,
+  History,
+  BarChart3,
+  Settings,
+  FileText,
+  Menu,
+  X,
+  LogOut,
+  Cylinder,
+} from 'lucide-react';
+import { cn } from '@/lib/utils/cn';
+import { BrandPoweredBy } from '@/components/ui/brand-watermark';
+import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
+import type { UserProfile } from '@/lib/supabase/types';
+
+interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles?: Array<'admin' | 'operator' | 'viewer' | 'employee'>;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Site Data', href: '/sites', icon: MapPin, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'My History', href: '/my-history', icon: History, roles: ['employee'] },
+  { label: 'Material Issue & Return', href: '/transactions', icon: ArrowLeftRight, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Employees & Users', href: '/employees', icon: Users, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Reports', href: '/reports', icon: BarChart3, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Settings', href: '/settings', icon: Settings, roles: ['admin'] },
+  { label: 'Audit Logs', href: '/audit-logs', icon: FileText, roles: ['admin'] },
+];
+
+interface AppShellProps {
+  children: React.ReactNode;
+  businessName: string;
+  profile: UserProfile | null;
+}
+
+export function AppShell({ children, businessName, profile }: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    if (!item.roles) return true;
+    if (!profile) return item.href === '/pipes';
+    return item.roles.includes(profile.role);
+  });
+
+  async function handleSignOut() {
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    }
+    router.push('/login');
+    router.refresh();
+  }
+
+  const NavLinks = ({ onNavigate }: { onNavigate?: () => void }) => (
+    <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
+      {visibleItems.map((item) => {
+        const isActive =
+          item.href === '/'
+            ? pathname === '/'
+            : pathname === item.href || pathname.startsWith(item.href + '/');
+        const Icon = item.icon;
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            className={cn(
+              'relative flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors',
+              isActive
+                ? 'text-white'
+                : 'text-slate-600 hover:bg-[#F3EFE9] hover:text-slate-900'
+            )}
+          >
+            {isActive && (
+              <motion.span
+                layoutId="sidebar-active-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="absolute inset-0 rounded-xl bg-slate-900 shadow-sm"
+              />
+            )}
+            <Icon
+              className={cn(
+                'relative z-10 h-4 w-4 shrink-0',
+                isActive ? 'text-[#E38B5B]' : 'text-slate-500'
+              )}
+            />
+            <span className="relative z-10 truncate">{item.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+
+  return (
+    <div className="min-h-screen flex bg-[#FAF8F5] text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#E7E2DA] bg-white">
+        <div className="flex items-center gap-3 px-5 py-5 border-b border-[#E7E2DA]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B85D32] text-white shadow-sm">
+            <Cylinder className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-extrabold tracking-tight text-slate-900 truncate">
+              {businessName}
+            </p>
+            <p className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+              Material Calculator
+            </p>
+          </div>
+        </div>
+
+        <NavLinks />
+
+        {profile && (
+          <div className="border-t border-[#E7E2DA] p-4 bg-[#FAF8F5]/60 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 truncate">
+                  {profile.display_name}
+                </p>
+                <p className="text-xs text-slate-500 capitalize">
+                  {profile.role} Account
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title="Sign out"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-white hover:text-red-600 border border-transparent hover:border-[#E7E2DA] transition-colors cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="pt-2 border-t border-[#E7E2DA]/70">
+              <BrandPoweredBy />
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile Header + Drawer */}
+      <div className="flex-1 flex flex-col lg:pl-68 min-w-0">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#E7E2DA] bg-white/90 backdrop-blur-md px-4 py-3 lg:hidden">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#B85D32] text-white shrink-0">
+              <Cylinder className="h-4 w-4" />
+            </div>
+            <span className="font-extrabold text-sm tracking-tight truncate">
+              {businessName}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#E7E2DA] bg-white text-slate-700"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </header>
+
+        <AnimatePresence>
+          {mobileOpen && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setMobileOpen(false)}
+                className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
+              />
+              <motion.aside
+                initial={{ x: '-100%' }}
+                animate={{ x: 0 }}
+                exit={{ x: '-100%' }}
+                transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+                className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-white shadow-2xl lg:hidden"
+              >
+                <div className="flex items-center justify-between px-5 py-4 border-b border-[#E7E2DA]">
+                  <span className="font-extrabold text-sm tracking-tight">
+                    {businessName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileOpen(false)}
+                    aria-label="Close navigation menu"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F3EFE9]"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+                <NavLinks onNavigate={() => setMobileOpen(false)} />
+                {profile && (
+                  <div className="border-t border-[#E7E2DA] p-4 flex items-center justify-between">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">
+                        {profile.display_name}
+                      </p>
+                      <p className="text-xs text-slate-500 capitalize">
+                        {profile.role}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </motion.aside>
+            </>
+          )}
+        </AnimatePresence>
+
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

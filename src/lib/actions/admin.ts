@@ -1,0 +1,261 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { assertServerRole } from '@/lib/supabase/auth';
+import { createAdminClient, createClient } from '@/lib/supabase/server';
+import { appSettingsSchema } from '@/lib/validations/schemas';
+import type { AppSettings, UserProfile, UserRole } from '@/lib/supabase/types';
+import type { ActionResult } from './employees';
+
+export async function updateAppSettingsAction(
+  raw: unknown
+): Promise<ActionResult<AppSettings>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const parsed = appSettingsSchema.safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid settings' };
+    }
+
+    const supabase = await createClient();
+    const { data: before } = await supabase
+      .from('app_settings')
+      .select('*')
+      .eq('id', 1)
+      .single<AppSettings>();
+
+    const { data, error } = await supabase
+      .from('app_settings')
+      .update({
+        business_name: parsed.data.business_name,
+        timezone: parsed.data.timezone,
+        scale_resolution_g: parsed.data.scale_resolution_g,
+        return_tolerance_g: parsed.data.return_tolerance_g,
+        display_precision_ft: parsed.data.display_precision_ft,
+        updated_by: ctx.userId,
+      })
+      .eq('id', 1)
+      .select()
+      .single<AppSettings>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    if (ctx.profile.organization_id) {
+      await supabase
+        .from('organizations')
+        .update({ org_name: parsed.data.business_name })
+        .eq('id', ctx.profile.organization_id);
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: 'settings.updated',
+      entity_type: 'app_settings',
+      entity_id: '1',
+      before_values: before,
+      after_values: data,
+    });
+
+    revalidatePath('/');
+    revalidatePath('/settings');
+    revalidatePath('/calculator');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update settings',
+    };
+  }
+}
+
+export async function updateUserProfileAction(
+  targetUserId: string,
+  role: UserRole,
+  status: 'active' | 'inactive',
+  displayName: string
+): Promise<ActionResult<UserProfile>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    if (targetUserId === ctx.userId && status === 'inactive') {
+      return { ok: false, error: 'You cannot deactivate your own admin account.' };
+    }
+
+    const supabase = await createClient();
+    const { data: before } = await supabase
+      .from('user_profiles')
+      .select('*')
+      .eq('id', targetUserId)
+      .single<UserProfile>();
+
+    if (!before) {
+      return { ok: false, error: 'User profile not found.' };
+    }
+
+    const { data, error } = await supabase
+      .from('user_profiles')
+      .update({
+        role,
+        status,
+        display_name: displayName.trim() || before.display_name,
+      })
+      .eq('id', targetUserId)
+      .select()
+      .single<UserProfile>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: 'user_profile.updated',
+      entity_type: 'user_profile',
+      entity_id: targetUserId,
+      before_values: before,
+      after_values: data,
+    });
+
+    revalidatePath('/employees');
+    revalidatePath('/users');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update user',
+    };
+  }
+}
+
+export async function updateJoiningPasswordAction(
+  newPassword: string
+): Promise<ActionResult<boolean>> {
+  try {
+    await assertServerRole(['admin']);
+    if (!newPassword || newPassword.length < 6) {
+      return { ok: false, error: 'Joining password must be at least 6 characters.' };
+    }
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc('update_organisation_joining_password', {
+      p_new_joining_password: newPassword,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    revalidatePath('/employees');
+    revalidatePath('/users');
+    return { ok: true, data: Boolean(data) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update joining password',
+    };
+  }
+}
+
+export async function createUserAccountAction(payload: {
+  email: string;
+  password: string;
+  display_name: string;
+  role: UserRole;
+}): Promise<ActionResult<{ id: string }>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      return {
+        ok: false,
+        error:
+          'Direct admin user creation requires SUPABASE_SERVICE_ROLE_KEY in .env.local. Without it, employees can self-register using the "Join Organisation" tab on /login with your Organisation Code and Joining Password.',
+      };
+    }
+    if (!payload.email || !payload.password || payload.password.length < 8) {
+      return {
+        ok: false,
+        error: 'Valid email and password (minimum 8 characters) are required.',
+      };
+    }
+
+    const adminClient = createAdminClient();
+    const { data: created, error } = await adminClient.auth.admin.createUser({
+      email: payload.email.trim(),
+      password: payload.password,
+      email_confirm: true,
+      app_metadata: { role: payload.role },
+      user_metadata: { display_name: payload.display_name.trim() },
+    });
+
+    if (error || !created.user) {
+      return { ok: false, error: error?.message || 'Failed to create user' };
+    }
+
+    const supabase = await createClient();
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: 'user.created',
+      entity_type: 'user_profile',
+      entity_id: created.user.id,
+      after_values: {
+        email: created.user.email,
+        display_name: payload.display_name,
+        role: payload.role,
+      },
+    });
+
+    revalidatePath('/employees');
+    revalidatePath('/users');
+    return { ok: true, data: { id: created.user.id } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to create user account',
+    };
+  }
+}
+
+export async function resetAllEntryDataAction(
+  orgPassword: string
+): Promise<ActionResult<{ deleted_issues: number; deleted_returns: number }>> {
+  try {
+    await assertServerRole(['admin']);
+    if (!orgPassword || orgPassword.trim().length === 0) {
+      return { ok: false, error: 'Organisation password is required.' };
+    }
+
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc('reset_all_entry_data', {
+      p_org_password: orgPassword,
+    });
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/');
+    revalidatePath('/sites');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/returns');
+    revalidatePath('/history');
+    revalidatePath('/employees');
+    revalidatePath('/reports');
+    revalidatePath('/audit-logs');
+    revalidatePath('/settings');
+
+    return {
+      ok: true,
+      data: (data as { deleted_issues: number; deleted_returns: number }) || {
+        deleted_issues: 0,
+        deleted_returns: 0,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to reset entry data',
+    };
+  }
+}

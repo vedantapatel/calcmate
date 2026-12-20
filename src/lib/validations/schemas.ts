@@ -1,0 +1,144 @@
+import { z } from 'zod';
+
+export const employeeSchema = z.object({
+  employee_code: z
+    .string()
+    .trim()
+    .min(2, 'Employee code must be at least 2 characters')
+    .max(32, 'Employee code is too long'),
+  full_name: z
+    .string()
+    .trim()
+    .min(2, 'Full name is required')
+    .max(120, 'Full name is too long'),
+  phone: z.string().trim().max(30).optional().or(z.literal('')),
+  joining_date: z.string().trim().optional().or(z.literal('')),
+  status: z.enum(['active', 'inactive']).default('active'),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const pipeSpecificationSchema = z.object({
+  pipe_code: z
+    .string()
+    .trim()
+    .min(2, 'Pipe code is required')
+    .max(32, 'Pipe code is too long'),
+  pipe_name: z
+    .string()
+    .trim()
+    .min(2, 'Pipe name is required')
+    .max(120, 'Pipe name is too long'),
+  outside_diameter_mm: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) > 0), {
+      message: 'Outside diameter must be a positive number',
+    }),
+  wall_thickness_mm: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) > 0), {
+      message: 'Wall thickness must be a positive number',
+    }),
+  material_type: z.string().trim().max(80).optional().or(z.literal('')),
+  material_grade: z.string().trim().max(60).optional().or(z.literal('')),
+  status: z.enum(['active', 'inactive']).default('active'),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const calibrationSchema = z
+  .object({
+    pipe_specification_id: z.string().uuid('Invalid pipe specification'),
+    calibration_method: z.enum(['manual', 'sample']),
+    grams_per_foot: z.string().trim().optional(),
+    sample_weight_g: z.string().trim().optional(),
+    sample_length_ft: z.string().trim().optional(),
+    notes: z.string().trim().max(500).optional().or(z.literal('')),
+    activate: z.boolean().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.calibration_method === 'manual') {
+      const val = Number(data.grams_per_foot);
+      if (!data.grams_per_foot || Number.isNaN(val) || val <= 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['grams_per_foot'],
+          message: 'Grams per foot must be positive',
+        });
+      }
+    } else {
+      const sw = Number(data.sample_weight_g);
+      const sl = Number(data.sample_length_ft);
+      if (!data.sample_weight_g || Number.isNaN(sw) || sw <= 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sample_weight_g'],
+          message: 'Sample weight (g) must be positive',
+        });
+      }
+      if (!data.sample_length_ft || Number.isNaN(sl) || sl <= 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sample_length_ft'],
+          message: 'Known sample length (ft) must be positive',
+        });
+      }
+    }
+  });
+
+export const siteSchema = z.object({
+  site_name: z
+    .string()
+    .trim()
+    .min(2, 'Site name is required')
+    .max(120, 'Site name is too long'),
+  location: z.string().trim().max(200).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+});
+
+export const issueTransactionSchema = z.object({
+  employee_id: z.string().uuid('Please select an employee'),
+  pipe_specification_id: z.string().uuid('Please select a pipe specification'),
+  site_name: z
+    .string()
+    .trim()
+    .min(2, 'Site name is required')
+    .max(120, 'Site name is too long'),
+  measurement_method: z.enum(['direct', 'before_after']),
+  original_input_unit: z.enum(['g', 'kg']),
+  gross_weight: z.string().trim().optional(),
+  tare_weight: z.string().trim().optional(),
+  before_weight: z.string().trim().optional(),
+  after_weight: z.string().trim().optional(),
+  job_reference: z.string().trim().max(120).optional().or(z.literal('')),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  idempotency_key: z.string().uuid('Invalid idempotency key'),
+});
+
+export const returnTransactionSchema = z.object({
+  issue_transaction_id: z.string().uuid('Please select an issue transaction'),
+  original_input_unit: z.enum(['g', 'kg']),
+  returned_weight: z.string().trim().min(1, 'Returned weight is required'),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  idempotency_key: z.string().uuid('Invalid idempotency key'),
+});
+
+export const appSettingsSchema = z.object({
+  business_name: z.string().trim().min(2, 'Business name is required').max(120),
+  timezone: z.string().trim().min(2, 'Timezone is required').max(64),
+  scale_resolution_g: z
+    .union([z.string(), z.number()])
+    .transform((v) => String(v).trim())
+    .refine((v) => v.length > 0 && !Number.isNaN(Number(v)) && Number(v) > 0, {
+      message: 'Scale resolution must be positive',
+    }),
+  return_tolerance_g: z
+    .union([z.string(), z.number()])
+    .transform((v) => String(v).trim())
+    .refine((v) => v.length > 0 && !Number.isNaN(Number(v)) && Number(v) >= 0, {
+      message: 'Return tolerance cannot be negative',
+    }),
+  display_precision_ft: z.coerce.number().int().min(1).max(4),
+});

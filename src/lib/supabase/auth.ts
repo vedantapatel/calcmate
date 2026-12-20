@@ -1,0 +1,100 @@
+import { cache } from 'react';
+import { redirect } from 'next/navigation';
+import { createClient, isServerSupabaseConfigured } from './server';
+import type { AppSettings, Organization, UserProfile, UserRole } from './types';
+
+export interface AuthContext {
+  userId: string;
+  email: string;
+  profile: UserProfile;
+  organization: Organization | null;
+  settings: AppSettings;
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  id: 1,
+  business_name: 'My Organisation',
+  timezone: 'Asia/Kolkata',
+  scale_resolution_g: '1.0000',
+  return_tolerance_g: '5.0000',
+  display_precision_ft: 2,
+  updated_by: null,
+  updated_at: '2026-01-01T00:00:00.000Z',
+};
+
+export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
+  if (!isServerSupabaseConfigured()) {
+    return null;
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return null;
+  }
+
+  const [{ data: profile }, { data: settings }] = await Promise.all([
+    supabase
+      .from('user_profiles')
+      .select('*')
+      .eq('id', user.id)
+      .single<UserProfile>(),
+    supabase.from('app_settings').select('*').eq('id', 1).single<AppSettings>(),
+  ]);
+
+  if (!profile || profile.status !== 'active') {
+    return null;
+  }
+
+  let organization: Organization | null = null;
+  if (profile.organization_id) {
+    const { data: org } = await supabase
+      .from('organizations')
+      .select('id, org_code, org_name, created_by, created_at')
+      .eq('id', profile.organization_id)
+      .single<Organization>();
+    organization = org || null;
+  }
+
+  const resolvedSettings: AppSettings = {
+    ...(settings || DEFAULT_APP_SETTINGS),
+    business_name: organization?.org_name || DEFAULT_APP_SETTINGS.business_name,
+  };
+
+  return {
+    userId: user.id,
+    email: user.email || profile.email,
+    profile,
+    organization,
+    settings: resolvedSettings,
+  };
+});
+
+export async function requireAuth(allowedRoles?: UserRole[]): Promise<AuthContext> {
+  const ctx = await getAuthContext();
+  if (!ctx) {
+    redirect('/login');
+  }
+  if (allowedRoles && !allowedRoles.includes(ctx.profile.role)) {
+    if (ctx.profile.role === 'employee') {
+      redirect('/calculator');
+    }
+    redirect('/?error=forbidden');
+  }
+  return ctx;
+}
+
+export async function assertServerRole(allowedRoles: UserRole[]): Promise<AuthContext> {
+  const ctx = await getAuthContext();
+  if (!ctx) {
+    throw new Error('Authentication required');
+  }
+  if (!allowedRoles.includes(ctx.profile.role)) {
+    throw new Error('Insufficient permissions for this action');
+  }
+  return ctx;
+}

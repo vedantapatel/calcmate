@@ -1,0 +1,576 @@
+'use client';
+
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Download, Printer, Search, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { deleteIssueEntryAction } from '@/lib/actions/transactions';
+import type { IssueTransaction, ReturnTransaction } from '@/lib/supabase/types';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input, Select } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { buildCsv, formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
+
+interface HistoryClientProps {
+  issues: IssueTransaction[];
+  returns: ReturnTransaction[];
+  materialTypes?: Record<string, string | null>;
+  timezone: string;
+  precision: number;
+  isAdmin: boolean;
+}
+
+export function HistoryClient({
+  issues: initialIssues,
+  returns: initialReturns,
+  materialTypes = {},
+  timezone,
+  precision,
+  isAdmin,
+}: HistoryClientProps) {
+  const router = useRouter();
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
+
+  const issues = useMemo(
+    () => initialIssues.filter((i) => !deletedIds.has(i.id)),
+    [initialIssues, deletedIds]
+  );
+
+  const returns = useMemo(
+    () => initialReturns.filter((r) => !deletedIds.has(r.issue_transaction_id)),
+    [initialReturns, deletedIds]
+  );
+  const [search, setSearch] = useState('');
+  const [materialTypeFilter, setMaterialTypeFilter] = useState<string>('all');
+  const [materialFilter, setMaterialFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'returned' | 'reversed'>('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
+
+  const [deletingTarget, setDeletingTarget] = useState<{
+    id: string;
+    txNumber: string;
+    employeeName: string;
+  } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const materialTypeOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const val of Object.values(materialTypes)) {
+      const t = (val || '').trim();
+      if (t) set.add(t);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [materialTypes]);
+
+  const materialOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const i of issues) {
+      if (!map.has(i.pipe_specification_id)) {
+        map.set(i.pipe_specification_id, `${i.pipe_code_snapshot} · ${i.pipe_name_snapshot}`);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [issues]);
+
+  const returnsByIssue = useMemo(() => {
+    const m = new Map<string, ReturnTransaction[]>();
+    for (const r of returns) {
+      if (r.status !== 'posted') continue;
+      const arr = m.get(r.issue_transaction_id) || [];
+      arr.push(r);
+      m.set(r.issue_transaction_id, arr);
+    }
+    return m;
+  }, [returns]);
+
+  const rows = useMemo(() => {
+    const unified = issues
+      .map((i) => {
+        const issueReturns = returnsByIssue.get(i.id) || [];
+        const returnedWeightG = issueReturns.reduce(
+          (sum, r) => sum + Number(r.returned_weight_g),
+          0
+        );
+        const returnedLengthFt = issueReturns.reduce(
+          (sum, r) => sum + Number(r.returned_length_ft),
+          0
+        );
+        const returnCount = issueReturns.length;
+        const returnTxNumbers = issueReturns.map((r) => r.transaction_number);
+        const entryStatus: 'pending' | 'returned' | 'reversed' =
+          i.status === 'reversed'
+            ? 'reversed'
+            : returnCount === 0
+              ? 'pending'
+              : 'returned';
+
+        return {
+          id: i.id,
+          txNumber: i.transaction_number,
+          employeeId: i.employee_id,
+          employeeName: i.employee_name_snapshot,
+          pipeId: i.pipe_specification_id,
+          pipeLabel: `${i.pipe_code_snapshot} · ${i.pipe_name_snapshot}`,
+          materialType: materialTypes[i.pipe_specification_id] || '—',
+          issuedWeightG: Number(i.net_weight_g),
+          issuedLengthFt: Number(i.calculated_length_ft),
+          returnedWeightG,
+          returnedLengthFt,
+          returnCount,
+          returnTxNumbers,
+          gPerFt: i.grams_per_foot_snapshot,
+          jobRef: i.job_reference || i.notes || '—',
+          status: i.status,
+          entryStatus,
+          createdAt: i.created_at,
+        };
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    const q = search.trim().toLowerCase();
+    return unified.filter((r) => {
+      if (materialTypeFilter !== 'all' && r.materialType !== materialTypeFilter) return false;
+      if (materialFilter !== 'all' && r.pipeId !== materialFilter) return false;
+      if (statusFilter !== 'all' && r.entryStatus !== statusFilter) return false;
+      if (fromDate && r.createdAt.slice(0, 10) < fromDate) return false;
+      if (toDate && r.createdAt.slice(0, 10) > toDate) return false;
+      if (!q) return true;
+      return (
+        r.txNumber.toLowerCase().includes(q) ||
+        r.returnTxNumbers.some((t) => t.toLowerCase().includes(q)) ||
+        r.employeeName.toLowerCase().includes(q) ||
+        r.pipeLabel.toLowerCase().includes(q) ||
+        r.materialType.toLowerCase().includes(q) ||
+        r.jobRef.toLowerCase().includes(q)
+      );
+    });
+  }, [issues, returnsByIssue, materialTypes, materialTypeFilter, materialFilter, statusFilter, fromDate, toDate, search]);
+
+  const summary = useMemo(() => {
+    let totalIssuedG = 0;
+    let totalIssuedFt = 0;
+    let totalReturnedG = 0;
+    let totalReturnedFt = 0;
+    let pendingCount = 0;
+
+    for (const r of rows) {
+      if (r.status === 'reversed') continue;
+      totalIssuedG += r.issuedWeightG;
+      totalIssuedFt += r.issuedLengthFt;
+      totalReturnedG += r.returnedWeightG;
+      totalReturnedFt += r.returnedLengthFt;
+      if (r.entryStatus === 'pending') pendingCount += 1;
+    }
+
+    return {
+      count: rows.length,
+      pendingCount,
+      totalIssuedG,
+      totalIssuedFt,
+      totalReturnedG,
+      totalReturnedFt,
+    };
+  }, [rows]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const pagedRows = rows.slice((page - 1) * pageSize, page * pageSize);
+
+  function handleExportCsv() {
+    const csv = buildCsv(
+      [
+        'Date/Time',
+        'Issue Tx #',
+        'Employee',
+        'Material',
+        'Type of Material',
+        'Issued Weight (g)',
+        'Issued Length (ft)',
+        'Returned Weight (g)',
+        'Returned Length (ft)',
+        'Return Tx #',
+        'Calibration (g/ft)',
+        'Job/Notes',
+        'Status',
+      ],
+      rows.map((r) => [
+        formatDateTimeInTz(r.createdAt, timezone),
+        r.txNumber,
+        r.employeeName,
+        r.pipeLabel,
+        r.materialType,
+        r.issuedWeightG.toFixed(2),
+        r.issuedLengthFt.toFixed(precision),
+        r.returnCount > 0 ? r.returnedWeightG.toFixed(2) : '0',
+        r.returnCount > 0 ? r.returnedLengthFt.toFixed(precision) : '0',
+        r.returnTxNumbers.join('; ') || '—',
+        r.gPerFt,
+        r.jobRef,
+        r.entryStatus.toUpperCase(),
+      ])
+    );
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `umiya-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleConfirmDelete() {
+    if (!deletingTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+
+    const res = await deleteIssueEntryAction(deletingTarget.id);
+
+    setDeleting(false);
+    if (!res.ok) {
+      setDeleteError(res.error);
+      return;
+    }
+
+    setDeletedIds((prev) => new Set(prev).add(deletingTarget.id));
+    setToast(`Deleted entry ${deletingTarget.txNumber}.`);
+    setDeletingTarget(null);
+    router.refresh();
+  }
+
+  return (
+    <div className="space-y-4">
+      {toast && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center justify-between">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            {toast}
+          </span>
+          <button onClick={() => setToast(null)} className="text-xs font-semibold underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Material-wise Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <Card>
+          <CardContent className="p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Total Entries
+            </p>
+            <p className="font-mono text-lg font-bold text-slate-900 mt-0.5">
+              {summary.count}
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Pending Returns
+            </p>
+            <p className="font-mono text-lg font-bold text-amber-700 mt-0.5">
+              {summary.pendingCount}
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Total Issued
+            </p>
+            <p className="font-mono text-sm font-bold text-slate-900 mt-0.5">
+              {formatLengthFt(summary.totalIssuedFt, precision)}
+            </p>
+            <p className="font-mono text-[11px] text-slate-500">
+              {formatWeightG(summary.totalIssuedG)}
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Total Returned
+            </p>
+            <p className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
+              {formatLengthFt(summary.totalReturnedFt, precision)}
+            </p>
+            <p className="font-mono text-[11px] text-slate-500">
+              {formatWeightG(summary.totalReturnedG)}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="border-b border-[#E7E2DA]">
+          <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-52">
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-3" />
+                <Input
+                  placeholder="Search tx, employee, material..."
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-9 pl-8 text-xs"
+                />
+              </div>
+              <Select
+                value={materialTypeFilter}
+                onChange={(e) => {
+                  setMaterialTypeFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-44 text-xs"
+                aria-label="Filter by material type"
+              >
+                <option value="all">All Material Types</option>
+                {materialTypeOptions.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                value={materialFilter}
+                onChange={(e) => {
+                  setMaterialFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-48 text-xs"
+                aria-label="Filter by material"
+              >
+                <option value="all">All Materials (Material-wise)</option>
+                {materialOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </Select>
+              <Select
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(
+                    e.target.value as 'all' | 'pending' | 'returned' | 'reversed'
+                  );
+                  setPage(1);
+                }}
+                className="h-9 w-36 text-xs"
+              >
+                <option value="all">All Status</option>
+                <option value="pending">Pending Return</option>
+                <option value="returned">Returned</option>
+                <option value="reversed">Reversed</option>
+              </Select>
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => {
+                  setFromDate(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-36 text-xs"
+              />
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 w-36 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleExportCsv}>
+                <Download className="h-4 w-4" />
+                CSV
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => window.print()}>
+                <Printer className="h-4 w-4" />
+                Print
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {pagedRows.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500">
+              No transactions match your filters.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
+                  <tr>
+                    <th className="px-4 py-3 font-semibold">Date/Time</th>
+                    <th className="px-4 py-3 font-semibold">Employee</th>
+                    <th className="px-4 py-3 font-semibold">Material</th>
+                    <th className="px-4 py-3 font-semibold">Type of Material</th>
+                    <th className="px-4 py-3 font-semibold text-right">Issue</th>
+                    <th className="px-4 py-3 font-semibold text-right">Return</th>
+                    <th className="px-4 py-3 font-semibold">Status</th>
+                    {isAdmin && <th className="px-4 py-3 font-semibold text-right no-print">Action</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E7E2DA]">
+                  {pagedRows.map((row) => (
+                    <tr key={row.id} className="hover:bg-[#FAF8F5]/60">
+                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                        {formatDateTimeInTz(row.createdAt, timezone)}
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium">
+                        <Link
+                          href={`/employees/${row.employeeId}`}
+                          className="hover:text-[#B85D32] hover:underline"
+                        >
+                          {row.employeeName}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">{row.pipeLabel}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{row.materialType}</td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <p className="font-mono font-semibold text-xs text-slate-900">
+                          {formatLengthFt(row.issuedLengthFt, precision)}
+                        </p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          {formatWeightG(row.issuedWeightG)}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        {row.returnCount > 0 ? (
+                          <div>
+                            <p className="font-mono font-semibold text-xs text-emerald-700">
+                              {formatLengthFt(row.returnedLengthFt, precision)}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500">
+                              {formatWeightG(row.returnedWeightG)}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.entryStatus === 'reversed' ? (
+                          <Badge variant="danger">Reversed</Badge>
+                        ) : row.entryStatus === 'pending' ? (
+                          <Badge variant="warning">Pending</Badge>
+                        ) : (
+                          <Badge variant="success">Returned</Badge>
+                        )}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-4 py-3 text-right no-print">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete ${row.txNumber}`}
+                            title="Delete entry"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeletingTarget({
+                                id: row.id,
+                                txNumber: row.txNumber,
+                                employeeName: row.employeeName,
+                              });
+                            }}
+                            className="h-7 w-7 p-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                          >
+                            <X className="h-4 w-4" />
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between px-4 py-3 border-t border-[#E7E2DA] text-xs text-slate-600 no-print">
+              <span>
+                Page {page} of {totalPages} ({rows.length} records)
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => p - 1)}
+                >
+                  Previous
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {deletingTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            onClick={() => !deleting && setDeletingTarget(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4">
+            <h3 className="text-lg font-bold text-slate-900">
+              Delete {deletingTarget.txNumber}?
+            </h3>
+            <p className="text-xs text-slate-600">
+              Are you sure you want to permanently delete this entry for{' '}
+              <span className="font-semibold text-slate-900">
+                {deletingTarget.employeeName}
+              </span>
+              ? Any linked return entries will also be deleted. This action cannot be undone.
+            </p>
+            {deleteError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deleting}
+                onClick={() => setDeletingTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+              >
+                {deleting ? 'Deleting...' : 'Confirm Delete'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,249 @@
+import Decimal from 'decimal.js';
+import { createClient, isServerSupabaseConfigured } from './server';
+import type {
+  AuditLog,
+  Employee,
+  IssueTransaction,
+  IssueWithBalance,
+  PipeCalibrationRevision,
+  PipeSpecification,
+  PipeWithActiveCalibration,
+  ReturnTransaction,
+  Site,
+  UserProfile,
+} from './types';
+
+export async function getPipesWithActiveCalibration(): Promise<
+  PipeWithActiveCalibration[]
+> {
+  if (!isServerSupabaseConfigured()) return [];
+  const supabase = await createClient();
+
+  const [{ data: pipes }, { data: revisions }] = await Promise.all([
+    supabase
+      .from('pipe_specifications')
+      .select('*')
+      .order('pipe_code', { ascending: true })
+      .returns<PipeSpecification[]>(),
+    supabase
+      .from('pipe_calibration_revisions')
+      .select('*')
+      .eq('is_active', true)
+      .returns<PipeCalibrationRevision[]>(),
+  ]);
+
+  const revMap = new Map<string, PipeCalibrationRevision>();
+  (revisions || []).forEach((rev) => {
+    revMap.set(rev.pipe_specification_id, rev);
+  });
+
+  return (pipes || []).map((pipe) => ({
+    ...pipe,
+    active_calibration: revMap.get(pipe.id) || null,
+  }));
+}
+
+export async function getAllSites(): Promise<Site[]> {
+  if (!isServerSupabaseConfigured()) return [];
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from('sites')
+    .select('*')
+    .order('site_name', { ascending: true })
+    .returns<Site[]>();
+  return data || [];
+}
+
+export async function getAllEmployees(): Promise<Employee[]> {
+  if (!isServerSupabaseConfigured()) return [];
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from('employees')
+    .select('*')
+    .order('full_name', { ascending: true })
+    .returns<Employee[]>();
+  return data || [];
+}
+
+export async function getIssuesWithBalances(
+  employeeId?: string
+): Promise<IssueWithBalance[]> {
+  if (!isServerSupabaseConfigured()) return [];
+  const supabase = await createClient();
+
+  let issueQuery = supabase
+    .from('issue_transactions')
+    .select('*')
+    .eq('status', 'posted')
+    .order('created_at', { ascending: false });
+
+  if (employeeId) {
+    issueQuery = issueQuery.eq('employee_id', employeeId);
+  }
+
+  const { data: issues } = await issueQuery.returns<IssueTransaction[]>();
+  if (!issues || issues.length === 0) return [];
+
+  const issueIds = issues.map((i) => i.id);
+  const { data: returns } = await supabase
+    .from('return_transactions')
+    .select('*')
+    .in('issue_transaction_id', issueIds)
+    .eq('status', 'posted')
+    .returns<ReturnTransaction[]>();
+
+  const returnSums = new Map<string, { weightG: Decimal; lengthFt: Decimal }>();
+  for (const r of returns || []) {
+    const prev = returnSums.get(r.issue_transaction_id) || {
+      weightG: new Decimal(0),
+      lengthFt: new Decimal(0),
+    };
+    returnSums.set(r.issue_transaction_id, {
+      weightG: prev.weightG.plus(r.returned_weight_g),
+      lengthFt: prev.lengthFt.plus(r.returned_length_ft),
+    });
+  }
+
+  return issues.map((issue) => {
+    const sums = returnSums.get(issue.id) || {
+      weightG: new Decimal(0),
+      lengthFt: new Decimal(0),
+    };
+    const remWeight = Decimal.max(
+      new Decimal(0),
+      new Decimal(issue.net_weight_g).minus(sums.weightG)
+    );
+    const remLen = Decimal.max(
+      new Decimal(0),
+      new Decimal(issue.calculated_length_ft).minus(sums.lengthFt)
+    );
+    return {
+      ...issue,
+      returned_weight_g: sums.weightG.toFixed(4),
+      returned_length_ft: sums.lengthFt.toFixed(4),
+      remaining_weight_g: remWeight.toFixed(4),
+      remaining_length_ft: remLen.toFixed(4),
+    };
+  });
+}
+
+export async function getDashboardStats() {
+  if (!isServerSupabaseConfigured()) {
+    return {
+      activeEmployees: 0,
+      issueCount: 0,
+      totalIssuedWeightG: '0',
+      totalIssuedLengthFt: '0',
+      totalReturnedWeightG: '0',
+      totalReturnedLengthFt: '0',
+      netWeightG: '0',
+      netLengthFt: '0',
+      postedIssues: [] as Array<{
+        id: string;
+        pipe_specification_id: string;
+        net_weight_g: string;
+        calculated_length_ft: string;
+      }>,
+      postedReturns: [] as Array<{
+        issue_transaction_id: string;
+        returned_weight_g: string;
+        returned_length_ft: string;
+      }>,
+      recentIssues: [] as IssueTransaction[],
+    };
+  }
+
+  const supabase = await createClient();
+  const [
+    { count: activeEmployees },
+    { data: issues },
+    { data: returns },
+    { data: recentIssues },
+  ] = await Promise.all([
+    supabase
+      .from('employees')
+      .select('*', { count: 'exact', head: true })
+      .eq('status', 'active'),
+    supabase
+      .from('issue_transactions')
+      .select('id, pipe_specification_id, net_weight_g, calculated_length_ft')
+      .eq('status', 'posted'),
+    supabase
+      .from('return_transactions')
+      .select('issue_transaction_id, returned_weight_g, returned_length_ft')
+      .eq('status', 'posted'),
+    supabase
+      .from('issue_transactions')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(6)
+      .returns<IssueTransaction[]>(),
+  ]);
+
+  let issW = new Decimal(0);
+  let issL = new Decimal(0);
+  for (const i of issues || []) {
+    issW = issW.plus(i.net_weight_g);
+    issL = issL.plus(i.calculated_length_ft);
+  }
+
+  let retW = new Decimal(0);
+  let retL = new Decimal(0);
+  for (const r of returns || []) {
+    retW = retW.plus(r.returned_weight_g);
+    retL = retL.plus(r.returned_length_ft);
+  }
+
+  return {
+    activeEmployees: activeEmployees || 0,
+    issueCount: (issues || []).length,
+    totalIssuedWeightG: issW.toFixed(4),
+    totalIssuedLengthFt: issL.toFixed(4),
+    totalReturnedWeightG: retW.toFixed(4),
+    totalReturnedLengthFt: retL.toFixed(4),
+    netWeightG: Decimal.max(0, issW.minus(retW)).toFixed(4),
+    netLengthFt: Decimal.max(0, issL.minus(retL)).toFixed(4),
+    postedIssues: (issues || []) as Array<{
+      id: string;
+      pipe_specification_id: string;
+      net_weight_g: string;
+      calculated_length_ft: string;
+    }>,
+    postedReturns: (returns || []) as Array<{
+      issue_transaction_id: string;
+      returned_weight_g: string;
+      returned_length_ft: string;
+    }>,
+    recentIssues: recentIssues || [],
+  };
+}
+
+export async function getAllUserProfiles(
+  organizationId?: string | null
+): Promise<UserProfile[]> {
+  if (!isServerSupabaseConfigured()) return [];
+  const supabase = await createClient();
+  let query = supabase
+    .from('user_profiles')
+    .select('*')
+    .order('created_at', { ascending: true });
+
+  if (organizationId) {
+    query = query.eq('organization_id', organizationId);
+  }
+
+  const { data } = await query.returns<UserProfile[]>();
+  return data || [];
+}
+
+export async function getRecentAuditLogs(limit = 50): Promise<AuditLog[]> {
+  if (!isServerSupabaseConfigured()) return [];
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from('audit_logs')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+    .returns<AuditLog[]>();
+  return data || [];
+}

@@ -1,0 +1,163 @@
+export type UserRole = 'admin' | 'operator' | 'viewer' | 'employee';
+export type RecordStatus = 'active' | 'inactive';
+export type MeasurementMethod = 'direct' | 'before_after';
+export type WeightUnit = 'g' | 'kg';
+export type CalibrationMethod = 'manual' | 'sample';
+export type TransactionStatus = 'posted' | 'reversed';
+
+export interface AppSettings {
+  id: number;
+  business_name: string;
+  timezone: string;
+  scale_resolution_g: string;
+  return_tolerance_g: string;
+  display_precision_ft: number;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  display_name: string;
+  role: UserRole;
+  status: RecordStatus;
+  organization_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Organization {
+  id: string;
+  org_code: string;
+  org_name: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Employee {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  phone: string | null;
+  joining_date: string | null;
+  status: RecordStatus;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PipeSpecification {
+  id: string;
+  pipe_code: string;
+  pipe_name: string;
+  outside_diameter_mm: string | null;
+  wall_thickness_mm: string | null;
+  material_type: string | null;
+  material_grade: string | null;
+  status: RecordStatus;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PipeCalibrationRevision {
+  id: string;
+  pipe_specification_id: string;
+  revision_number: number;
+  grams_per_foot: string;
+  sample_weight_g: string | null;
+  sample_length_ft: string | null;
+  calibration_method: CalibrationMethod;
+  calibration_date: string;
+  is_active: boolean;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface PipeWithActiveCalibration extends PipeSpecification {
+  active_calibration: PipeCalibrationRevision | null;
+}
+
+export interface Site {
+  id: string;
+  site_name: string;
+  location: string | null;
+  notes: string | null;
+  status: RecordStatus;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IssueTransaction {
+  id: string;
+  transaction_number: string;
+  employee_id: string;
+  employee_name_snapshot: string;
+  pipe_specification_id: string;
+  pipe_code_snapshot: string;
+  pipe_name_snapshot: string;
+  calibration_revision_id: string;
+  grams_per_foot_snapshot: string;
+  measurement_method: MeasurementMethod;
+  original_input_unit: WeightUnit;
+  gross_weight_g: string | null;
+  tare_weight_g: string | null;
+  before_weight_g: string | null;
+  after_weight_g: string | null;
+  net_weight_g: string;
+  calculated_length_ft: string;
+  site_name: string | null;
+  job_reference: string | null;
+  notes: string | null;
+  status: TransactionStatus;
+  reversal_reason: string | null;
+  reversed_by: string | null;
+  reversed_at: string | null;
+  created_by: string;
+  created_at: string;
+  idempotency_key: string | null;
+}
+
+export interface ReturnTransaction {
+  id: string;
+  transaction_number: string;
+  issue_transaction_id: string;
+  employee_id: string;
+  original_input_unit: WeightUnit;
+  returned_weight_g: string;
+  returned_length_ft: string;
+  grams_per_foot_snapshot: string;
+  notes: string | null;
+  status: TransactionStatus;
+  reversal_reason: string | null;
+  reversed_by: string | null;
+  reversed_at: string | null;
+  created_by: string;
+  created_at: string;
+  idempotency_key: string | null;
+}
+
+export interface AuditLog {
+  id: string;
+  actor_user_id: string | null;
+  actor_name: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  before_values: Record<string, unknown> | null;
+  after_values: Record<string, unknown> | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface IssueWithBalance extends IssueTransaction {
+  returned_weight_g: string;
+  returned_length_ft: string;
+  remaining_weight_g: string;
+  remaining_length_ft: string;
+}
