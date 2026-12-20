@@ -24,6 +24,7 @@ export async function createSiteAction(raw: unknown): Promise<ActionResult<Site>
         notes: parsed.data.notes || null,
         status: 'active',
         created_by: ctx.userId,
+        organization_id: ctx.profile.organization_id,
       })
       .select()
       .single<Site>();

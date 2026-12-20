@@ -31,6 +31,7 @@ export async function createEmployeeAction(
         status: parsed.data.status,
         notes: parsed.data.notes || null,
         created_by: ctx.userId,
+        organization_id: ctx.profile.organization_id,
       })
       .select()
       .single<Employee>();

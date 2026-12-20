@@ -37,27 +37,33 @@ export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
     return null;
   }
 
-  const [{ data: profile }, { data: settings }] = await Promise.all([
-    supabase
-      .from('user_profiles')
-      .select('*')
-      .eq('id', user.id)
-      .single<UserProfile>(),
-    supabase.from('app_settings').select('*').eq('id', 1).single<AppSettings>(),
-  ]);
+  const { data: profile } = await supabase
+    .from('user_profiles')
+    .select('*')
+    .eq('id', user.id)
+    .single<UserProfile>();
 
   if (!profile || profile.status !== 'active') {
     return null;
   }
 
   let organization: Organization | null = null;
+  let settings: AppSettings | null = null;
   if (profile.organization_id) {
-    const { data: org } = await supabase
-      .from('organizations')
-      .select('id, org_code, org_name, created_by, created_at')
-      .eq('id', profile.organization_id)
-      .single<Organization>();
+    const [{ data: org }, { data: orgSettings }] = await Promise.all([
+      supabase
+        .from('organizations')
+        .select('id, org_code, org_name, created_by, created_at')
+        .eq('id', profile.organization_id)
+        .single<Organization>(),
+      supabase
+        .from('app_settings')
+        .select('*')
+        .eq('organization_id', profile.organization_id)
+        .maybeSingle<AppSettings>(),
+    ]);
     organization = org || null;
+    settings = orgSettings || null;
   }
 
   const resolvedSettings: AppSettings = {

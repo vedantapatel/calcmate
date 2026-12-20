@@ -17,46 +17,59 @@ export async function updateAppSettingsAction(
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid settings' };
     }
 
+    const orgId = ctx.profile.organization_id;
+    if (!orgId) {
+      return { ok: false, error: 'Organisation not found for your account.' };
+    }
+
     const supabase = await createClient();
     const { data: before } = await supabase
       .from('app_settings')
       .select('*')
-      .eq('id', 1)
-      .single<AppSettings>();
+      .eq('organization_id', orgId)
+      .maybeSingle<AppSettings>();
 
-    const { data, error } = await supabase
-      .from('app_settings')
-      .update({
-        business_name: parsed.data.business_name,
-        timezone: parsed.data.timezone,
-        scale_resolution_g: parsed.data.scale_resolution_g,
-        return_tolerance_g: parsed.data.return_tolerance_g,
-        display_precision_ft: parsed.data.display_precision_ft,
-        updated_by: ctx.userId,
-      })
-      .eq('id', 1)
-      .select()
-      .single<AppSettings>();
+    const settingsPayload = {
+      organization_id: orgId,
+      business_name: parsed.data.business_name,
+      timezone: parsed.data.timezone,
+      scale_resolution_g: parsed.data.scale_resolution_g,
+      return_tolerance_g: parsed.data.return_tolerance_g,
+      display_precision_ft: parsed.data.display_precision_ft,
+      updated_by: ctx.userId,
+    };
+
+    const { data, error } = before
+      ? await supabase
+          .from('app_settings')
+          .update(settingsPayload)
+          .eq('organization_id', orgId)
+          .select()
+          .single<AppSettings>()
+      : await supabase
+          .from('app_settings')
+          .insert(settingsPayload)
+          .select()
+          .single<AppSettings>();
 
     if (error) {
       return { ok: false, error: error.message };
     }
 
-    if (ctx.profile.organization_id) {
-      await supabase
-        .from('organizations')
-        .update({ org_name: parsed.data.business_name })
-        .eq('id', ctx.profile.organization_id);
-    }
+    await supabase
+      .from('organizations')
+      .update({ org_name: parsed.data.business_name })
+      .eq('id', orgId);
 
     await supabase.from('audit_logs').insert({
       actor_user_id: ctx.userId,
       actor_name: ctx.profile.display_name,
       action: 'settings.updated',
       entity_type: 'app_settings',
-      entity_id: '1',
+      entity_id: String(data.id),
       before_values: before,
       after_values: data,
+      organization_id: orgId,
     });
 
     revalidatePath('/');
@@ -88,10 +101,11 @@ export async function updateUserProfileAction(
       .from('user_profiles')
       .select('*')
       .eq('id', targetUserId)
+      .eq('organization_id', ctx.profile.organization_id || '')
       .single<UserProfile>();
 
     if (!before) {
-      return { ok: false, error: 'User profile not found.' };
+      return { ok: false, error: 'User profile not found in your organisation.' };
     }
 
     const { data, error } = await supabase
