@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   calculateCopperLength,
+  calculateCopperWeight,
   type MeasurementMethod,
   type WeightUnit,
 } from '@/lib/calc/copper';
@@ -107,6 +108,7 @@ export function IssueClient({
     }
     return '';
   });
+  const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [jobReference, setJobReference] = useState('');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
@@ -130,6 +132,7 @@ export function IssueClient({
   }, [selectedPipe]);
 
   function handleDirectWeightChange(val: string) {
+    setPrimaryInput('weight');
     setGrossWeight(val);
     if (!selectedPipe?.active_calibration || !val.trim()) {
       if (!val.trim()) setLengthFt('');
@@ -153,6 +156,7 @@ export function IssueClient({
   }
 
   function handleDirectLengthChange(val: string) {
+    setPrimaryInput('length');
     setLengthFt(val);
     if (!selectedPipe?.active_calibration || !val.trim()) {
       if (!val.trim()) setGrossWeight('');
@@ -181,6 +185,33 @@ export function IssueClient({
 
   const preview = useMemo(() => {
     if (!selectedPipe?.active_calibration) return null;
+    if (method === 'direct' && primaryInput === 'length') {
+      if (!lengthFt.trim()) return null;
+      const wRes = calculateCopperWeight({
+        gramsPerFoot: selectedPipe.active_calibration.grams_per_foot,
+        lengthFt,
+        displayPrecision: precision,
+      });
+      if (!wRes.ok) return wRes;
+      return {
+        ok: true as const,
+        data: {
+          method: 'direct' as const,
+          unit,
+          gramsPerFoot: wRes.data.gramsPerFoot,
+          grossWeightG: wRes.data.netWeightG,
+          tareWeightG: '0.0000',
+          beforeWeightG: null,
+          afterWeightG: null,
+          netWeightG: wRes.data.netWeightG,
+          netWeightKg: wRes.data.netWeightKg,
+          calculatedLengthFt: wRes.data.inputLengthFt,
+          formattedLengthFt: wRes.data.formattedLengthFt,
+          feetInches: wRes.data.feetInches,
+        },
+      };
+    }
+
     const hasInput =
       method === 'direct'
         ? grossWeight.trim() !== ''
@@ -199,6 +230,8 @@ export function IssueClient({
   }, [
     selectedPipe,
     method,
+    primaryInput,
+    lengthFt,
     unit,
     grossWeight,
     tareWeight,
@@ -261,6 +294,8 @@ export function IssueClient({
       site_name: siteName.trim(),
       measurement_method: method,
       original_input_unit: unit,
+      input_mode: method === 'direct' ? primaryInput : 'weight',
+      length_ft: lengthFt,
       gross_weight: grossWeight,
       tare_weight: tareWeight,
       before_weight: beforeWeight,

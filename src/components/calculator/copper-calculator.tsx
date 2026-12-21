@@ -82,6 +82,7 @@ export function CopperCalculator({
   const [beforeWeight, setBeforeWeight] = useState('');
   const [afterWeight, setAfterWeight] = useState('');
   const [lengthFt, setLengthFt] = useState('');
+  const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
 
   // Add Pipe Model Modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -139,6 +140,31 @@ export function CopperCalculator({
     if (direction !== 'weight_to_length' || !activeCalibration || !hasAnyInput) {
       return null;
     }
+    if (method === 'direct' && primaryInput === 'length' && lengthFt.trim()) {
+      const wRes = calculateCopperWeight({
+        gramsPerFoot: activeCalibration.grams_per_foot,
+        lengthFt,
+        displayPrecision: precision,
+      });
+      if (!wRes.ok) return wRes;
+      return {
+        ok: true as const,
+        data: {
+          method: 'direct' as const,
+          unit,
+          gramsPerFoot: wRes.data.gramsPerFoot,
+          grossWeightG: wRes.data.netWeightG,
+          tareWeightG: '0.0000',
+          beforeWeightG: null,
+          afterWeightG: null,
+          netWeightG: wRes.data.netWeightG,
+          netWeightKg: wRes.data.netWeightKg,
+          calculatedLengthFt: wRes.data.inputLengthFt,
+          formattedLengthFt: wRes.data.formattedLengthFt,
+          feetInches: wRes.data.feetInches,
+        },
+      };
+    }
     return calculateCopperLength({
       method,
       unit,
@@ -154,6 +180,8 @@ export function CopperCalculator({
     activeCalibration,
     hasAnyInput,
     method,
+    primaryInput,
+    lengthFt,
     unit,
     grossWeight,
     tareWeight,
@@ -187,6 +215,7 @@ export function CopperCalculator({
   }
 
   function handleDirectWeightChange(val: string) {
+    setPrimaryInput('weight');
     setGrossWeight(val);
     if (!activeCalibration || !val.trim()) {
       if (!val.trim()) setLengthFt('');
@@ -210,6 +239,7 @@ export function CopperCalculator({
   }
 
   function handleDirectLengthChange(val: string) {
+    setPrimaryInput('length');
     setLengthFt(val);
     if (!activeCalibration || !val.trim()) {
       if (!val.trim()) setGrossWeight('');

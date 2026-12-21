@@ -4,7 +4,11 @@ import { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import { motion } from 'framer-motion';
 import { RotateCcw, CheckCircle2, AlertCircle, Info } from 'lucide-react';
-import { calculateReturnFromIssue, type WeightUnit } from '@/lib/calc/copper';
+import {
+  calculateReturnFromIssue,
+  formatFeetAndInches,
+  type WeightUnit,
+} from '@/lib/calc/copper';
 import { createReturnTransactionAction } from '@/lib/actions/transactions';
 import type { Employee, IssueWithBalance, ReturnTransaction } from '@/lib/supabase/types';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -40,6 +44,7 @@ export function ReturnClient({
   const [unit, setUnit] = useState<WeightUnit>('g');
   const [returnedWeight, setReturnedWeight] = useState('');
   const [returnedLengthFt, setReturnedLengthFt] = useState('');
+  const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
 
@@ -72,6 +77,7 @@ export function ReturnClient({
   );
 
   function handleReturnWeightChange(val: string) {
+    setPrimaryInput('weight');
     setReturnedWeight(val);
     if (!selectedIssue || !val.trim()) {
       if (!val.trim()) setReturnedLengthFt('');
@@ -92,6 +98,7 @@ export function ReturnClient({
   }
 
   function handleReturnLengthChange(val: string) {
+    setPrimaryInput('length');
     setReturnedLengthFt(val);
     if (!selectedIssue || !val.trim()) {
       if (!val.trim()) setReturnedWeight('');
@@ -117,7 +124,46 @@ export function ReturnClient({
   }
 
   const preview = useMemo(() => {
-    if (!selectedIssue || !returnedWeight.trim()) return null;
+    if (!selectedIssue) return null;
+    if (primaryInput === 'length') {
+      if (!returnedLengthFt.trim()) return null;
+      try {
+        const lenDec = new Decimal(returnedLengthFt.trim());
+        const cal = new Decimal(selectedIssue.grams_per_foot_snapshot);
+        if (!lenDec.isFinite() || lenDec.lte(0)) {
+          return { ok: false as const, error: 'Returned length must be greater than zero.' };
+        }
+        const exactWeightG = lenDec.times(cal);
+        const weightInUnit = unit === 'kg' ? exactWeightG.div(1000) : exactWeightG;
+        const baseRes = calculateReturnFromIssue({
+          returnedWeight: weightInUnit.toString(),
+          unit,
+          originalGramsPerFootSnapshot: selectedIssue.grams_per_foot_snapshot,
+          issuedNetWeightG: selectedIssue.net_weight_g,
+          alreadyReturnedWeightG: selectedIssue.returned_weight_g,
+          returnToleranceG,
+          displayPrecision: precision,
+        });
+        if (!baseRes.ok) return baseRes;
+        return {
+          ok: true as const,
+          data: {
+            ...baseRes.data,
+            returnedLengthFt: lenDec
+              .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+              .toFixed(4),
+            formattedLengthFt: lenDec
+              .toDecimalPlaces(precision, Decimal.ROUND_HALF_UP)
+              .toFixed(precision),
+            feetInches: formatFeetAndInches(lenDec),
+          },
+        };
+      } catch {
+        return { ok: false as const, error: 'Invalid length value.' };
+      }
+    }
+
+    if (!returnedWeight.trim()) return null;
     return calculateReturnFromIssue({
       returnedWeight,
       unit,
@@ -127,7 +173,15 @@ export function ReturnClient({
       returnToleranceG,
       displayPrecision: precision,
     });
-  }, [selectedIssue, returnedWeight, unit, returnToleranceG, precision]);
+  }, [
+    selectedIssue,
+    primaryInput,
+    returnedLengthFt,
+    returnedWeight,
+    unit,
+    returnToleranceG,
+    precision,
+  ]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -146,6 +200,8 @@ export function ReturnClient({
     const res = await createReturnTransactionAction({
       issue_transaction_id: issueId,
       original_input_unit: unit,
+      input_mode: primaryInput,
+      length_ft: returnedLengthFt,
       returned_weight: returnedWeight,
       notes,
       idempotency_key: idempotencyKey,

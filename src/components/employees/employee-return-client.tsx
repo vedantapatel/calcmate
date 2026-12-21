@@ -91,6 +91,7 @@ export function EmployeeReturnClient({
   const [unit, setUnit] = useState<WeightUnit>('g');
   const [returnWeight, setReturnWeight] = useState('');
   const [returnLengthFt, setReturnLengthFt] = useState('');
+  const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +111,7 @@ export function EmployeeReturnClient({
   );
 
   function handleWeightChange(val: string) {
+    setPrimaryInput('weight');
     setReturnWeight(val);
     if (!activeIssue || !val.trim()) {
       if (!val.trim()) setReturnLengthFt('');
@@ -132,6 +134,7 @@ export function EmployeeReturnClient({
   }
 
   function handleLengthChange(val: string) {
+    setPrimaryInput('length');
     setReturnLengthFt(val);
     if (!activeIssue || !val.trim()) {
       if (!val.trim()) setReturnWeight('');
@@ -190,6 +193,8 @@ export function EmployeeReturnClient({
     const res = await createEmployeeReturnRequestAction({
       issue_transaction_id: activeIssue.id,
       original_input_unit: unit,
+      input_mode: primaryInput,
+      length_ft: returnLengthFt,
       returned_weight: returnWeight,
       notes,
     });

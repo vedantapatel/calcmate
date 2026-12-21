@@ -151,6 +151,8 @@ export const issueTransactionSchema = z.object({
     .max(120, 'Site name is too long'),
   measurement_method: z.enum(['direct', 'before_after']),
   original_input_unit: z.enum(['g', 'kg']),
+  input_mode: z.enum(['weight', 'length']).default('weight'),
+  length_ft: z.string().trim().optional().or(z.literal('')),
   gross_weight: z.string().trim().optional(),
   tare_weight: z.string().trim().optional(),
   before_weight: z.string().trim().optional(),
@@ -163,6 +165,8 @@ export const issueTransactionSchema = z.object({
 export const returnTransactionSchema = z.object({
   issue_transaction_id: z.string().uuid('Please select an issue transaction'),
   original_input_unit: z.enum(['g', 'kg']),
+  input_mode: z.enum(['weight', 'length']).default('weight'),
+  length_ft: z.string().trim().optional().or(z.literal('')),
   returned_weight: z.string().trim().min(1, 'Returned weight is required'),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
   idempotency_key: z.string().uuid('Invalid idempotency key'),
@@ -171,6 +175,8 @@ export const returnTransactionSchema = z.object({
 export const employeeReturnRequestSchema = z.object({
   issue_transaction_id: z.string().uuid('Please select an issued material entry'),
   original_input_unit: z.enum(['g', 'kg']),
+  input_mode: z.enum(['weight', 'length']).default('weight'),
+  length_ft: z.string().trim().optional().or(z.literal('')),
   returned_weight: z.string().trim().min(1, 'Return weight or length is required'),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
 });
@@ -186,6 +192,8 @@ export const updateIssueEntrySchema = z.object({
     .min(2, 'Site name is required')
     .max(120, 'Site name is too long'),
   original_input_unit: z.enum(['g', 'kg']),
+  input_mode: z.enum(['weight', 'length']).default('weight'),
+  length_ft: z.string().trim().optional().or(z.literal('')),
   gross_weight: z.string().trim().min(1, 'Weight is required'),
   tare_weight: z.string().trim().optional().or(z.literal('')),
   job_reference: z.string().trim().max(120).optional().or(z.literal('')),

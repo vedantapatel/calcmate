@@ -46,19 +46,75 @@ export async function createIssueTransactionAction(
       };
     }
 
-    const calcResult = calculateCopperLength({
-      method: input.measurement_method,
-      unit: input.original_input_unit,
-      gramsPerFoot: cal.grams_per_foot,
-      grossWeight: input.gross_weight,
-      tareWeight: input.tare_weight,
-      beforeWeight: input.before_weight,
-      afterWeight: input.after_weight,
-    });
+    const isLengthPrimary =
+      input.measurement_method === 'direct' &&
+      input.input_mode === 'length' &&
+      Boolean(input.length_ft?.trim());
 
-    if (!calcResult.ok) {
-      return { ok: false, error: calcResult.error };
+    let exactLengthFtDec: Decimal | null = null;
+    let exactNetWeightGDec: Decimal;
+    let exactGrossWeightGDec: Decimal | null = null;
+    let exactTareWeightGDec: Decimal | null = null;
+    let beforeWeightGNum: number | null = null;
+    let afterWeightGNum: number | null = null;
+
+    if (isLengthPrimary && input.length_ft) {
+      let lenDec: Decimal;
+      try {
+        lenDec = new Decimal(input.length_ft.trim());
+      } catch {
+        return { ok: false, error: 'Invalid length value.' };
+      }
+      if (!lenDec.isFinite() || lenDec.lte(0)) {
+        return { ok: false, error: 'Length must be greater than zero.' };
+      }
+      const tareRaw = input.tare_weight?.trim()
+        ? new Decimal(input.tare_weight.trim())
+        : new Decimal(0);
+      if (!tareRaw.isFinite() || tareRaw.lt(0)) {
+        return { ok: false, error: 'Tare weight cannot be negative.' };
+      }
+      exactLengthFtDec = lenDec;
+      exactNetWeightGDec = lenDec.times(cal.grams_per_foot);
+      exactTareWeightGDec = toGrams(tareRaw, input.original_input_unit);
+      exactGrossWeightGDec = exactNetWeightGDec.plus(exactTareWeightGDec);
+    } else {
+      const calcResult = calculateCopperLength({
+        method: input.measurement_method,
+        unit: input.original_input_unit,
+        gramsPerFoot: cal.grams_per_foot,
+        grossWeight: input.gross_weight,
+        tareWeight: input.tare_weight,
+        beforeWeight: input.before_weight,
+        afterWeight: input.after_weight,
+      });
+
+      if (!calcResult.ok) {
+        return { ok: false, error: calcResult.error };
+      }
+
+      exactLengthFtDec = new Decimal(calcResult.data.calculatedLengthFt);
+      exactNetWeightGDec = new Decimal(calcResult.data.netWeightG);
+      exactGrossWeightGDec = calcResult.data.grossWeightG
+        ? new Decimal(calcResult.data.grossWeightG)
+        : null;
+      exactTareWeightGDec = calcResult.data.tareWeightG
+        ? new Decimal(calcResult.data.tareWeightG)
+        : null;
+      beforeWeightGNum = calcResult.data.beforeWeightG
+        ? Number(calcResult.data.beforeWeightG)
+        : null;
+      afterWeightGNum = calcResult.data.afterWeightG
+        ? Number(calcResult.data.afterWeightG)
+        : null;
     }
+
+    const calcDataNetWeightG = exactNetWeightGDec
+      .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+      .toFixed(4);
+    const calcDataLengthFt = exactLengthFtDec
+      .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+      .toFixed(4);
 
     if (!input.roll_id) {
       const [{ data: settingsReq }, { data: pipeRolls }] = await Promise.all([
@@ -137,10 +193,10 @@ export async function createIssueTransactionAction(
 
       if (roll.initial_weight_g !== null && roll.initial_weight_g !== undefined) {
         const remW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
-        if (new Decimal(calcResult.data.netWeightG).gt(remW)) {
+        if (new Decimal(calcDataNetWeightG).gt(remW)) {
           return {
             ok: false,
-            error: `Issue weight (${calcResult.data.netWeightG} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
+            error: `Issue weight (${calcDataNetWeightG} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
           };
         }
       } else if (
@@ -148,10 +204,10 @@ export async function createIssueTransactionAction(
         roll.initial_length_ft !== undefined
       ) {
         const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
-        if (new Decimal(calcResult.data.calculatedLengthFt).gt(remL)) {
+        if (new Decimal(calcDataLengthFt).gt(remL)) {
           return {
             ok: false,
-            error: `Issue length (${calcResult.data.calculatedLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
+            error: `Issue length (${calcDataLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
           };
         }
       }
@@ -162,18 +218,14 @@ export async function createIssueTransactionAction(
       p_pipe_specification_id: input.pipe_specification_id,
       p_measurement_method: input.measurement_method,
       p_original_input_unit: input.original_input_unit,
-      p_gross_weight_g: calcResult.data.grossWeightG
-        ? Number(calcResult.data.grossWeightG)
+      p_gross_weight_g: exactGrossWeightGDec
+        ? Number(exactGrossWeightGDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4))
         : null,
-      p_tare_weight_g: calcResult.data.tareWeightG
-        ? Number(calcResult.data.tareWeightG)
+      p_tare_weight_g: exactTareWeightGDec
+        ? Number(exactTareWeightGDec.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4))
         : null,
-      p_before_weight_g: calcResult.data.beforeWeightG
-        ? Number(calcResult.data.beforeWeightG)
-        : null,
-      p_after_weight_g: calcResult.data.afterWeightG
-        ? Number(calcResult.data.afterWeightG)
-        : null,
+      p_before_weight_g: beforeWeightGNum,
+      p_after_weight_g: afterWeightGNum,
       p_job_reference: input.job_reference || null,
       p_notes: input.notes || null,
       p_idempotency_key: input.idempotency_key,
@@ -186,13 +238,25 @@ export async function createIssueTransactionAction(
 
     let finalTx = data as IssueTransaction;
 
+    const patchFields: Record<string, unknown> = {};
     if (resolvedRoll) {
+      patchFields.roll_id = resolvedRoll.id;
+      patchFields.roll_name_snapshot = resolvedRoll.roll_name;
+    }
+    if (isLengthPrimary) {
+      patchFields.calculated_length_ft = calcDataLengthFt;
+      patchFields.net_weight_g = calcDataNetWeightG;
+      if (exactGrossWeightGDec) {
+        patchFields.gross_weight_g = exactGrossWeightGDec
+          .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+          .toFixed(4);
+      }
+    }
+
+    if (Object.keys(patchFields).length > 0) {
       const { data: updatedTx } = await supabase
         .from('issue_transactions')
-        .update({
-          roll_id: resolvedRoll.id,
-          roll_name_snapshot: resolvedRoll.roll_name,
-        })
+        .update(patchFields)
         .eq('id', finalTx.id)
         .select()
         .single<IssueTransaction>();
@@ -233,18 +297,45 @@ export async function createReturnTransactionAction(
     }
 
     const input = parsed.data;
+    const supabase = await createClient();
+    const isLengthPrimary =
+      input.input_mode === 'length' && Boolean(input.length_ft?.trim());
+
     let returnedG: Decimal;
-    try {
-      const dec = new Decimal(input.returned_weight);
-      if (!dec.isFinite() || dec.lte(0)) {
-        return { ok: false, error: 'Returned weight must be positive.' };
+    let exactReturnLengthFt: Decimal | null = null;
+
+    if (isLengthPrimary && input.length_ft) {
+      let lenDec: Decimal;
+      try {
+        lenDec = new Decimal(input.length_ft.trim());
+      } catch {
+        return { ok: false, error: 'Invalid length value.' };
       }
-      returnedG = toGrams(dec, input.original_input_unit);
-    } catch {
-      return { ok: false, error: 'Invalid numeric weight.' };
+      if (!lenDec.isFinite() || lenDec.lte(0)) {
+        return { ok: false, error: 'Returned length must be positive.' };
+      }
+      const { data: parentIssue } = await supabase
+        .from('issue_transactions')
+        .select('grams_per_foot_snapshot')
+        .eq('id', input.issue_transaction_id)
+        .single<{ grams_per_foot_snapshot: string }>();
+      if (!parentIssue) {
+        return { ok: false, error: 'Original issue transaction not found.' };
+      }
+      exactReturnLengthFt = lenDec;
+      returnedG = lenDec.times(parentIssue.grams_per_foot_snapshot);
+    } else {
+      try {
+        const dec = new Decimal(input.returned_weight);
+        if (!dec.isFinite() || dec.lte(0)) {
+          return { ok: false, error: 'Returned weight must be positive.' };
+        }
+        returnedG = toGrams(dec, input.original_input_unit);
+      } catch {
+        return { ok: false, error: 'Invalid numeric weight.' };
+      }
     }
 
-    const supabase = await createClient();
     const { data, error } = await supabase.rpc('create_return_transaction', {
       p_issue_transaction_id: input.issue_transaction_id,
       p_original_input_unit: input.original_input_unit,
@@ -257,7 +348,23 @@ export async function createReturnTransactionAction(
       return { ok: false, error: error.message };
     }
 
-    const ret = data as ReturnTransaction;
+    let ret = data as ReturnTransaction;
+    if (isLengthPrimary && exactReturnLengthFt) {
+      const { data: updatedRet } = await supabase
+        .from('return_transactions')
+        .update({
+          returned_length_ft: exactReturnLengthFt
+            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+            .toFixed(4),
+          returned_weight_g: returnedG
+            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+            .toFixed(4),
+        })
+        .eq('id', ret.id)
+        .select()
+        .single<ReturnTransaction>();
+      if (updatedRet) ret = updatedRet;
+    }
     revalidatePath('/');
     revalidatePath('/sites');
     revalidatePath('/transactions');
@@ -447,7 +554,22 @@ export async function createEmployeeReturnRequestAction(
     }
 
     const cal = new Decimal(issue.grams_per_foot_snapshot);
-    const requestedLenFt = requestedG.div(cal);
+    const isLengthPrimary =
+      input.input_mode === 'length' && Boolean(input.length_ft?.trim());
+    let finalRequestedG = requestedG;
+    let requestedLenFt = requestedG.div(cal);
+
+    if (isLengthPrimary && input.length_ft) {
+      try {
+        const lenDec = new Decimal(input.length_ft.trim());
+        if (lenDec.isFinite() && lenDec.gt(0)) {
+          requestedLenFt = lenDec;
+          finalRequestedG = lenDec.times(cal);
+        }
+      } catch {
+        // fallback to weight-derived
+      }
+    }
 
     const { data, error } = await supabase
       .from('employee_return_requests')
@@ -461,8 +583,12 @@ export async function createEmployeeReturnRequestAction(
         pipe_name_snapshot: issue.pipe_name_snapshot,
         grams_per_foot_snapshot: issue.grams_per_foot_snapshot,
         original_input_unit: input.original_input_unit,
-        requested_weight_g: requestedG.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
-        requested_length_ft: requestedLenFt.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4),
+        requested_weight_g: finalRequestedG
+          .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+          .toFixed(4),
+        requested_length_ft: requestedLenFt
+          .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+          .toFixed(4),
         notes: input.notes || null,
         status: 'pending',
         created_by: ctx.userId,
@@ -548,6 +674,15 @@ export async function reviewEmployeeReturnRequestAction(
     }
 
     const retTx = retData as ReturnTransaction;
+
+    // Preserve exact requested length & weight on the posted return
+    await supabase
+      .from('return_transactions')
+      .update({
+        returned_length_ft: req.requested_length_ft,
+        returned_weight_g: req.requested_weight_g,
+      })
+      .eq('id', retTx.id);
 
     const { data: updated, error: updateErr } = await supabase
       .from('employee_return_requests')
@@ -645,24 +780,67 @@ export async function updateIssueEntryAction(
       };
     }
 
-    const calcResult = calculateCopperLength({
-      method: 'direct',
-      unit: input.original_input_unit,
-      gramsPerFoot: cal.grams_per_foot,
-      grossWeight: input.gross_weight,
-      tareWeight: input.tare_weight || '0',
-    });
+    const isLengthPrimary =
+      input.input_mode === 'length' && Boolean(input.length_ft?.trim());
 
-    if (!calcResult.ok) {
-      return { ok: false, error: calcResult.error };
+    let newNetG: Decimal;
+    let newLengthFt: Decimal;
+    let newGrossGStr: string;
+    let newTareGStr: string;
+
+    if (isLengthPrimary && input.length_ft) {
+      let lenDec: Decimal;
+      try {
+        lenDec = new Decimal(input.length_ft.trim());
+      } catch {
+        return { ok: false, error: 'Invalid length value.' };
+      }
+      if (!lenDec.isFinite() || lenDec.lte(0)) {
+        return { ok: false, error: 'Length must be greater than zero.' };
+      }
+      const tareRaw = input.tare_weight?.trim()
+        ? new Decimal(input.tare_weight.trim())
+        : new Decimal(0);
+      if (!tareRaw.isFinite() || tareRaw.lt(0)) {
+        return { ok: false, error: 'Tare weight cannot be negative.' };
+      }
+      newLengthFt = lenDec;
+      newNetG = lenDec.times(cal.grams_per_foot);
+      const tareG = toGrams(tareRaw, input.original_input_unit);
+      newTareGStr = tareG.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4);
+      newGrossGStr = newNetG
+        .plus(tareG)
+        .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+        .toFixed(4);
+    } else {
+      const calcResult = calculateCopperLength({
+        method: 'direct',
+        unit: input.original_input_unit,
+        gramsPerFoot: cal.grams_per_foot,
+        grossWeight: input.gross_weight,
+        tareWeight: input.tare_weight || '0',
+      });
+
+      if (!calcResult.ok) {
+        return { ok: false, error: calcResult.error };
+      }
+
+      newNetG = new Decimal(calcResult.data.netWeightG);
+      newLengthFt = new Decimal(calcResult.data.calculatedLengthFt);
+      newGrossGStr = calcResult.data.grossWeightG || calcResult.data.netWeightG;
+      newTareGStr = calcResult.data.tareWeightG || '0.0000';
     }
+
+    const newNetGStr = newNetG.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4);
+    const newLengthFtStr = newLengthFt
+      .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+      .toFixed(4);
 
     let alreadyReturnedG = new Decimal(0);
     for (const r of postedReturns || []) {
       alreadyReturnedG = alreadyReturnedG.plus(r.returned_weight_g);
     }
 
-    const newNetG = new Decimal(calcResult.data.netWeightG);
     if (newNetG.lt(alreadyReturnedG)) {
       return {
         ok: false,
@@ -738,10 +916,10 @@ export async function updateIssueEntryAction(
         roll.initial_length_ft !== undefined
       ) {
         const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
-        if (new Decimal(calcResult.data.calculatedLengthFt).gt(remL)) {
+        if (newLengthFt.gt(remL)) {
           return {
             ok: false,
-            error: `Updated length (${calcResult.data.calculatedLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
+            error: `Updated length (${newLengthFtStr} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
           };
         }
       }
@@ -762,12 +940,12 @@ export async function updateIssueEntryAction(
         site_name: input.site_name,
         measurement_method: 'direct',
         original_input_unit: input.original_input_unit,
-        gross_weight_g: calcResult.data.grossWeightG,
-        tare_weight_g: calcResult.data.tareWeightG,
+        gross_weight_g: newGrossGStr,
+        tare_weight_g: newTareGStr,
         before_weight_g: null,
         after_weight_g: null,
-        net_weight_g: calcResult.data.netWeightG,
-        calculated_length_ft: calcResult.data.calculatedLengthFt,
+        net_weight_g: newNetGStr,
+        calculated_length_ft: newLengthFtStr,
         job_reference: input.job_reference || null,
         notes: input.notes || null,
       })

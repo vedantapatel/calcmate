@@ -91,6 +91,7 @@ export function EditIssueEntryModal({
   });
   const [jobReference, setJobReference] = useState(issue.job_reference || '');
   const [notes, setNotes] = useState(issue.notes || '');
+  const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,6 +111,7 @@ export function EditIssueEntryModal({
   }, [selectedPipe, issue.roll_id]);
 
   function handleWeightChange(val: string) {
+    setPrimaryInput('weight');
     setGrossWeight(val);
     if (!selectedPipe?.active_calibration || !val.trim()) {
       if (!val.trim()) setLengthFt('');
@@ -136,6 +138,7 @@ export function EditIssueEntryModal({
   }
 
   function handleLengthChange(val: string) {
+    setPrimaryInput('length');
     setLengthFt(val);
     if (!selectedPipe?.active_calibration || !val.trim()) {
       if (!val.trim()) setGrossWeight('');
@@ -177,6 +180,8 @@ export function EditIssueEntryModal({
       roll_id: rollId || undefined,
       site_name: siteName.trim(),
       original_input_unit: unit,
+      input_mode: primaryInput,
+      length_ft: lengthFt,
       gross_weight: grossWeight,
       tare_weight: tareWeight,
       job_reference: jobReference,
