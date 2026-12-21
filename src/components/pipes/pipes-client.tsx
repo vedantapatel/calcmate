@@ -23,6 +23,7 @@ import {
   createPipeSpecificationAction,
   deleteMaterialRollAction,
   getRollHistoryAction,
+  updateMaterialRollAction,
   updatePipeSpecificationAction,
   type RollHistoryData,
 } from '@/lib/actions/pipes';
@@ -86,6 +87,7 @@ export function PipesClient({
 
   // Roll modal
   const [rollPipe, setRollPipe] = useState<PipeWithActiveCalibration | null>(null);
+  const [editingRoll, setEditingRoll] = useState<MaterialRollWithBalance | null>(null);
   const [rollName, setRollName] = useState('');
   const [rollInitWeightG, setRollInitWeightG] = useState('');
   const [rollInitLengthFt, setRollInitLengthFt] = useState('');
@@ -301,9 +303,26 @@ export function PipesClient({
 
   function openRollModal(pipe: PipeWithActiveCalibration) {
     setRollPipe(pipe);
+    setEditingRoll(null);
     setRollName('');
     setRollInitWeightG('');
     setRollInitLengthFt('');
+    setRollError(null);
+  }
+
+  function openEditRollModal(
+    pipe: PipeWithActiveCalibration,
+    roll: MaterialRollWithBalance
+  ) {
+    setRollPipe(pipe);
+    setEditingRoll(roll);
+    setRollName(roll.roll_name);
+    setRollInitWeightG(
+      roll.initial_weight_g ? String(Number(roll.initial_weight_g)) : ''
+    );
+    setRollInitLengthFt(
+      roll.initial_length_ft ? String(Number(roll.initial_length_ft)) : ''
+    );
     setRollError(null);
   }
 
@@ -355,12 +374,58 @@ export function PipesClient({
     setRollSaving(true);
     setRollError(null);
 
-    const res = await createMaterialRollAction({
+    const payload = {
       pipe_specification_id: rollPipe.id,
       roll_name: rollName,
       initial_weight_g: rollInitWeightG,
       initial_length_ft: rollInitLengthFt,
-    });
+    };
+
+    if (editingRoll) {
+      const res = await updateMaterialRollAction(editingRoll.id, payload);
+      setRollSaving(false);
+      if (!res.ok) {
+        setRollError(res.error);
+        return;
+      }
+
+      const usedW = new Decimal(editingRoll.used_weight_g || '0');
+      const usedL = new Decimal(editingRoll.used_length_ft || '0');
+      const remW =
+        res.data.initial_weight_g != null
+          ? Decimal.max(0, new Decimal(res.data.initial_weight_g).minus(usedW)).toFixed(4)
+          : null;
+      const remL =
+        res.data.initial_length_ft != null
+          ? Decimal.max(0, new Decimal(res.data.initial_length_ft).minus(usedL)).toFixed(4)
+          : null;
+
+      setPipes((prev) =>
+        prev.map((p) =>
+          p.id === rollPipe.id
+            ? {
+                ...p,
+                rolls: (p.rolls || []).map((r) =>
+                  r.id === editingRoll.id
+                    ? {
+                        ...r,
+                        ...res.data,
+                        remaining_weight_g: remW,
+                        remaining_length_ft: remL,
+                      }
+                    : r
+                ),
+              }
+            : p
+        )
+      );
+      setToast(`Updated roll "${res.data.roll_name}"`);
+      setRollPipe(null);
+      setEditingRoll(null);
+      return;
+    }
+
+    const res = await createMaterialRollAction(payload);
 
     setRollSaving(false);
     if (!res.ok) {
@@ -734,6 +799,16 @@ export function PipesClient({
                                 </td>
                                 <td className="px-4 py-2.5 text-right">
                                   <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      title={`Edit roll ${roll.roll_name}`}
+                                      aria-label={`Edit roll ${roll.roll_name}`}
+                                      onClick={() => openEditRollModal(pipe, roll)}
+                                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:text-[#9F4D27] hover:bg-[#FDF3ED] transition-colors cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                      Edit
+                                    </button>
                                     <button
                                       type="button"
                                       title={`View history for ${roll.roll_name}`}
@@ -1111,7 +1186,9 @@ export function PipesClient({
             >
               <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
                 <div>
-                  <h2 className="text-lg font-bold">Add Roll</h2>
+                  <h2 className="text-lg font-bold">
+                    {editingRoll ? 'Edit Roll' : 'Add Roll'}
+                  </h2>
                   <p className="text-xs text-slate-500">
                     {rollPipe.pipe_code} — {rollPipe.pipe_name}
                   </p>
@@ -1181,7 +1258,11 @@ export function PipesClient({
                     Cancel
                   </Button>
                   <Button type="submit" disabled={rollSaving}>
-                    {rollSaving ? 'Adding...' : 'Save Roll'}
+                    {rollSaving
+                      ? 'Saving...'
+                      : editingRoll
+                        ? 'Update Roll'
+                        : 'Save Roll'}
                   </Button>
                 </div>
               </form>

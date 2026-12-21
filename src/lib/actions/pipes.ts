@@ -280,6 +280,51 @@ export async function createMaterialRollAction(
   }
 }
 
+export async function updateMaterialRollAction(
+  rollId: string,
+  raw: unknown
+): Promise<ActionResult<MaterialRoll>> {
+  try {
+    await assertServerRole(['admin']);
+    const parsed = materialRollSchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid roll data',
+      };
+    }
+
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('material_rolls')
+      .update({
+        roll_name: parsed.data.roll_name,
+        initial_weight_g: parsed.data.initial_weight_g || null,
+        initial_length_ft: parsed.data.initial_length_ft || null,
+      })
+      .eq('id', rollId)
+      .select()
+      .single<MaterialRoll>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/pipes');
+    revalidatePath('/calculator');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/sites');
+    revalidatePath('/');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update roll',
+    };
+  }
+}
+
 export async function deleteMaterialRollAction(
   rollId: string
 ): Promise<ActionResult<{ id: string }>> {

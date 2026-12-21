@@ -27,6 +27,7 @@ import type {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Textarea } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Badge } from '@/components/ui/badge';
 import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
@@ -473,45 +474,39 @@ export function IssueClient({
               <label className="text-xs font-semibold text-slate-700">
                 1. Select Employee *
               </label>
-              <Select
-                required
+              <SearchableSelect
                 value={employeeId}
-                onChange={(e) => setEmployeeId(e.target.value)}
-              >
-                <option value="" disabled>
-                  Choose employee...
-                </option>
-                {activeEmployees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.full_name}
-                  </option>
-                ))}
-              </Select>
+                onChange={setEmployeeId}
+                placeholder="Choose employee..."
+                searchPlaceholder="Search employee..."
+                sortable
+                options={activeEmployees.map((emp) => ({
+                  value: emp.id,
+                  label: emp.full_name,
+                  subLabel: emp.employee_code,
+                }))}
+              />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
                 2. Select Calibrated Material *
               </label>
-              <Select
-                required
+              <SearchableSelect
                 value={pipeId}
-                onChange={(e) => {
-                  setPipeId(e.target.value);
+                onChange={(val) => {
+                  setPipeId(val);
                   setRollId('');
                 }}
-              >
-                <option value="" disabled>
-                  Choose material...
-                </option>
-                {calibratedPipes.map((pipe) => (
-                  <option key={pipe.id} value={pipe.id}>
-                    {pipe.pipe_code} — {pipe.pipe_name}
-                    {pipe.package_name ? ` [${pipe.package_name}]` : ''} (
-                    {Number(pipe.active_calibration?.grams_per_foot).toFixed(2)} g/ft)
-                  </option>
-                ))}
-              </Select>
+                placeholder="Choose material..."
+                searchPlaceholder="Search material..."
+                sortable
+                options={calibratedPipes.map((pipe) => ({
+                  value: pipe.id,
+                  label: `${pipe.pipe_code} — ${pipe.pipe_name}${pipe.package_name ? ` [${pipe.package_name}]` : ''}`,
+                  subLabel: `${Number(pipe.active_calibration?.grams_per_foot).toFixed(2)} g/ft`,
+                }))}
+              />
               {selectedPipe &&
                 (selectedPipe.package_name ||
                   selectedPipe.remaining_length_ft != null ||
@@ -536,27 +531,27 @@ export function IssueClient({
                   ? 'Select Roll * (Compulsory — Auto-deducts from chosen roll)'
                   : 'Select Roll (Optional — Auto-deducts from chosen roll)'}
               </label>
-              <Select
-                required={rollRequired}
+              <SearchableSelect
                 value={rollId}
-                onChange={(e) => setRollId(e.target.value)}
-              >
-                <option value="" disabled={rollRequired}>
-                  {rollRequired ? 'Choose a roll...' : 'No specific roll'}
-                </option>
-                {availableRolls.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.roll_name} — Remaining:{' '}
-                    {r.remaining_length_ft != null
+                onChange={setRollId}
+                placeholder={rollRequired ? 'Choose a roll...' : 'No specific roll'}
+                searchPlaceholder="Search roll..."
+                emptyOptionLabel={rollRequired ? undefined : 'No specific roll'}
+                sortable
+                options={availableRolls.map((r) => ({
+                  value: r.id,
+                  label: r.roll_name,
+                  subLabel: `Remaining: ${
+                    r.remaining_length_ft != null
                       ? `${Number(r.remaining_length_ft).toFixed(2)} ft`
-                      : '—'}{' '}
-                    /{' '}
-                    {r.remaining_weight_g != null
+                      : '—'
+                  } / ${
+                    r.remaining_weight_g != null
                       ? `${Number(r.remaining_weight_g).toFixed(1)} g`
-                      : '—'}
-                  </option>
-                ))}
-              </Select>
+                      : '—'
+                  }`,
+                }))}
+              />
             </div>
           )}
 

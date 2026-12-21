@@ -14,6 +14,7 @@ import type { Employee, IssueWithBalance, ReturnTransaction } from '@/lib/supaba
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Textarea } from '@/components/ui/input';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Badge } from '@/components/ui/badge';
 import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
@@ -300,44 +301,43 @@ export function ReturnClient({
               <label className="text-xs font-semibold text-slate-700">
                 Site Name *
               </label>
-              <Select
-                required
+              <SearchableSelect
                 value={siteName}
                 disabled={lockSiteName}
-                onChange={(e) => {
-                  setSiteName(e.target.value);
+                onChange={(val) => {
+                  setSiteName(val);
                   setIssueId('');
                 }}
-              >
-                <option value="" disabled>
-                  Select site name...
-                </option>
-                {siteOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </Select>
+                placeholder="Select site name..."
+                searchPlaceholder="Search site..."
+                sortable
+                options={siteOptions.map((s) => ({
+                  value: s,
+                  label: s,
+                }))}
+              />
             </div>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700">
                 Filter by Employee (Optional)
               </label>
-              <Select
+              <SearchableSelect
                 value={employeeId}
-                onChange={(e) => {
-                  setEmployeeId(e.target.value);
+                onChange={(val) => {
+                  setEmployeeId(val);
                   setIssueId('');
                 }}
-              >
-                <option value="">All Employees</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.full_name}
-                  </option>
-                ))}
-              </Select>
+                placeholder="All Employees"
+                searchPlaceholder="Search employee..."
+                emptyOptionLabel="All Employees"
+                sortable
+                options={employees.map((emp) => ({
+                  value: emp.id,
+                  label: emp.full_name,
+                  subLabel: emp.employee_code,
+                }))}
+              />
             </div>
           </div>
 
@@ -345,23 +345,18 @@ export function ReturnClient({
             <label className="text-xs font-semibold text-slate-700">
               Select Original Issue Transaction *
             </label>
-            <Select
-              required
+            <SearchableSelect
               value={issueId}
-              onChange={(e) => setIssueId(e.target.value)}
-            >
-              <option value="" disabled>
-                Choose an open issue...
-              </option>
-              {eligibleIssues.map((iss) => (
-                <option key={iss.id} value={iss.id}>
-                  {iss.employee_name_snapshot} ·{' '}
-                  {iss.pipe_code_snapshot} (Remaining:{' '}
-                  {formatLengthFt(iss.remaining_length_ft, precision)} /{' '}
-                  {formatWeightG(iss.remaining_weight_g, 0)})
-                </option>
-              ))}
-            </Select>
+              onChange={setIssueId}
+              placeholder="Choose an open issue..."
+              searchPlaceholder="Search employee, material, or tx..."
+              sortable
+              options={eligibleIssues.map((iss) => ({
+                value: iss.id,
+                label: `${iss.employee_name_snapshot} · ${iss.pipe_code_snapshot} — ${iss.pipe_name_snapshot}`,
+                subLabel: `Remaining: ${formatLengthFt(iss.remaining_length_ft, precision)} / ${formatWeightG(iss.remaining_weight_g, 0)}`,
+              }))}
+            />
           </div>
 
           {selectedIssue && (
