@@ -355,6 +355,143 @@ export async function deleteMaterialRollAction(
   }
 }
 
+export async function togglePipeStatusAction(
+  pipeId: string,
+  status: 'active' | 'inactive'
+): Promise<ActionResult<PipeSpecification>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const supabase = await createClient();
+
+    const { data, error } = await supabase
+      .from('pipe_specifications')
+      .update({ status })
+      .eq('id', pipeId)
+      .select()
+      .single<PipeSpecification>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: status === 'active' ? 'pipe_spec.activated' : 'pipe_spec.deactivated',
+      entity_type: 'pipe_specification',
+      entity_id: pipeId,
+      after_values: data,
+      organization_id: ctx.profile.organization_id,
+    });
+
+    revalidatePath('/pipes');
+    revalidatePath('/calculator');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/sites');
+    revalidatePath('/');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update material status',
+    };
+  }
+}
+
+export async function deletePipeSpecificationAction(
+  pipeId: string
+): Promise<ActionResult<{ id: string }>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const supabase = await createClient();
+
+    const { count } = await supabase
+      .from('issue_transactions')
+      .select('*', { count: 'exact', head: true })
+      .eq('pipe_specification_id', pipeId);
+
+    if ((count || 0) > 0) {
+      return {
+        ok: false,
+        error:
+          'Cannot delete material because it has recorded transactions. Mark it Inactive instead.',
+      };
+    }
+
+    const { data: before } = await supabase
+      .from('pipe_specifications')
+      .select('*')
+      .eq('id', pipeId)
+      .single<PipeSpecification>();
+
+    const { error } = await supabase
+      .from('pipe_specifications')
+      .delete()
+      .eq('id', pipeId);
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: 'pipe_spec.deleted',
+      entity_type: 'pipe_specification',
+      entity_id: pipeId,
+      before_values: before || null,
+      organization_id: ctx.profile.organization_id,
+    });
+
+    revalidatePath('/pipes');
+    revalidatePath('/calculator');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/sites');
+    revalidatePath('/');
+    return { ok: true, data: { id: pipeId } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to delete material',
+    };
+  }
+}
+
+export async function toggleMaterialRollStatusAction(
+  rollId: string,
+  status: 'active' | 'inactive'
+): Promise<ActionResult<MaterialRoll>> {
+  try {
+    await assertServerRole(['admin']);
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from('material_rolls')
+      .update({ status })
+      .eq('id', rollId)
+      .select()
+      .single<MaterialRoll>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/pipes');
+    revalidatePath('/calculator');
+    revalidatePath('/transactions');
+    revalidatePath('/issues');
+    revalidatePath('/sites');
+    revalidatePath('/');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update roll status',
+    };
+  }
+}
+
 export interface RollHistoryData {
   issues: IssueTransaction[];
   returns: ReturnTransaction[];

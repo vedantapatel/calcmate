@@ -15,6 +15,7 @@ import {
   Check,
   Trash2,
   Package,
+  Power,
 } from 'lucide-react';
 import {
   activateCalibrationRevisionAction,
@@ -22,7 +23,10 @@ import {
   createMaterialRollAction,
   createPipeSpecificationAction,
   deleteMaterialRollAction,
+  deletePipeSpecificationAction,
   getRollHistoryAction,
+  toggleMaterialRollStatusAction,
+  togglePipeStatusAction,
   updateMaterialRollAction,
   updatePipeSpecificationAction,
   type RollHistoryData,
@@ -94,6 +98,11 @@ export function PipesClient({
   const [rollSaving, setRollSaving] = useState(false);
   const [rollError, setRollError] = useState<string | null>(null);
   const [deletingRollId, setDeletingRollId] = useState<string | null>(null);
+  const [togglingRollId, setTogglingRollId] = useState<string | null>(null);
+  const [togglingPipeId, setTogglingPipeId] = useState<string | null>(null);
+  const [deletingPipe, setDeletingPipe] = useState<PipeWithActiveCalibration | null>(null);
+  const [pipeDeleting, setPipeDeleting] = useState(false);
+  const [pipeDeleteError, setPipeDeleteError] = useState<string | null>(null);
 
   // Roll history modal
   const [historyTarget, setHistoryTarget] = useState<{
@@ -470,6 +479,67 @@ export function PipesClient({
     setToast(`Deleted roll "${name}"`);
   }
 
+  async function handleToggleRollStatus(
+    pipeId: string,
+    roll: MaterialRollWithBalance
+  ) {
+    const nextStatus = roll.status === 'inactive' ? 'active' : 'inactive';
+    setTogglingRollId(roll.id);
+    const res = await toggleMaterialRollStatusAction(roll.id, nextStatus);
+    setTogglingRollId(null);
+    if (!res.ok) {
+      setToast(res.error);
+      return;
+    }
+    setPipes((prev) =>
+      prev.map((p) =>
+        p.id === pipeId
+          ? {
+              ...p,
+              rolls: (p.rolls || []).map((r) =>
+                r.id === roll.id ? { ...r, status: nextStatus } : r
+              ),
+            }
+          : p
+      )
+    );
+    setToast(
+      `Roll "${roll.roll_name}" marked as ${nextStatus === 'active' ? 'Active' : 'Inactive'}`
+    );
+  }
+
+  async function handleTogglePipeStatus(pipe: PipeWithActiveCalibration) {
+    const nextStatus = pipe.status === 'active' ? 'inactive' : 'active';
+    setTogglingPipeId(pipe.id);
+    const res = await togglePipeStatusAction(pipe.id, nextStatus);
+    setTogglingPipeId(null);
+    if (!res.ok) {
+      setToast(res.error);
+      return;
+    }
+    setPipes((prev) =>
+      prev.map((p) => (p.id === pipe.id ? { ...p, status: nextStatus } : p))
+    );
+    setToast(
+      `Material "${pipe.pipe_name}" marked as ${nextStatus === 'active' ? 'Active' : 'Inactive'}`
+    );
+  }
+
+  async function handleConfirmDeletePipe() {
+    if (!deletingPipe) return;
+    setPipeDeleting(true);
+    setPipeDeleteError(null);
+    const res = await deletePipeSpecificationAction(deletingPipe.id);
+    setPipeDeleting(false);
+    if (!res.ok) {
+      setPipeDeleteError(res.error);
+      return;
+    }
+    setPipes((prev) => prev.filter((p) => p.id !== deletingPipe.id));
+    setToast(`Deleted material "${deletingPipe.pipe_name}"`);
+    setDeletingPipe(null);
+  }
+
   async function openRollHistory(
     pipe: PipeWithActiveCalibration,
     roll: MaterialRollWithBalance
@@ -652,6 +722,32 @@ export function PipesClient({
                       <Edit3 className="h-3.5 w-3.5" />
                       Edit
                     </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={togglingPipeId === pipe.id}
+                      onClick={() => handleTogglePipeStatus(pipe)}
+                      className={
+                        pipe.status === 'active'
+                          ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                          : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                      }
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      {pipe.status === 'active' ? 'Deactivate' : 'Activate'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setPipeDeleteError(null);
+                        setDeletingPipe(pipe);
+                      }}
+                      className="border-red-200 text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </Button>
                     <Button variant="outline" size="sm" onClick={() => openRollModal(pipe)}>
                       <Plus className="h-3.5 w-3.5" />
                       Add Roll
@@ -753,6 +849,7 @@ export function PipesClient({
                           <thead className="bg-[#FAF8F5] text-slate-500 uppercase border-y border-[#E7E2DA]">
                             <tr>
                               <th className="px-4 py-2 font-semibold">Roll Name</th>
+                              <th className="px-4 py-2 font-semibold">Status</th>
                               <th className="px-4 py-2 font-semibold text-right">Initial</th>
                               <th className="px-4 py-2 font-semibold text-right">Used</th>
                               <th className="px-4 py-2 font-semibold text-right">Remaining</th>
@@ -764,6 +861,15 @@ export function PipesClient({
                               <tr key={roll.id} className="hover:bg-[#FAF8F5]/60">
                                 <td className="px-4 py-2.5 font-semibold text-slate-900">
                                   {roll.roll_name}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <Badge
+                                    variant={
+                                      roll.status === 'inactive' ? 'default' : 'success'
+                                    }
+                                  >
+                                    {roll.status === 'inactive' ? 'inactive' : 'active'}
+                                  </Badge>
                                 </td>
                                 <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
                                   <p className="font-semibold text-slate-900">
@@ -818,6 +924,29 @@ export function PipesClient({
                                     >
                                       <History className="h-3.5 w-3.5" />
                                       History
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title={
+                                        roll.status === 'inactive'
+                                          ? `Activate ${roll.roll_name}`
+                                          : `Deactivate ${roll.roll_name}`
+                                      }
+                                      aria-label={
+                                        roll.status === 'inactive'
+                                          ? `Activate ${roll.roll_name}`
+                                          : `Deactivate ${roll.roll_name}`
+                                      }
+                                      disabled={togglingRollId === roll.id}
+                                      onClick={() => handleToggleRollStatus(pipe.id, roll)}
+                                      className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 ${
+                                        roll.status === 'inactive'
+                                          ? 'text-emerald-700 hover:bg-emerald-50'
+                                          : 'text-amber-700 hover:bg-amber-50'
+                                      }`}
+                                    >
+                                      <Power className="h-3.5 w-3.5" />
+                                      {roll.status === 'inactive' ? 'Activate' : 'Deactivate'}
                                     </button>
                                     <button
                                       type="button"
@@ -1431,6 +1560,69 @@ export function PipesClient({
               <div className="flex justify-end border-t border-[#E7E2DA] px-6 py-3">
                 <Button type="button" variant="secondary" onClick={() => setHistoryTarget(null)}>
                   Close
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Material Confirmation Modal */}
+      <AnimatePresence>
+        {deletingPipe && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !pipeDeleting && setDeletingPipe(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <h2 className="text-lg font-bold text-slate-900">
+                  Delete Material &ldquo;{deletingPipe.pipe_name}&rdquo;?
+                </h2>
+                <button
+                  type="button"
+                  disabled={pipeDeleting}
+                  onClick={() => setDeletingPipe(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This will permanently delete this material specification, its calibration revisions, and its rolls. If the material already has recorded transactions, mark it Inactive instead.
+              </p>
+              {pipeDeleteError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{pipeDeleteError}</span>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pipeDeleting}
+                  onClick={() => setDeletingPipe(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={pipeDeleting}
+                  onClick={handleConfirmDeletePipe}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {pipeDeleting ? 'Deleting...' : 'Delete Material'}
                 </Button>
               </div>
             </motion.div>

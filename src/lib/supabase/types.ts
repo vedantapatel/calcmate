@@ -93,6 +93,7 @@ export interface MaterialRoll {
   roll_name: string;
   initial_weight_g: string | null;
   initial_length_ft: string | null;
+  status?: RecordStatus;
   created_by: string | null;
   created_at: string;
 }

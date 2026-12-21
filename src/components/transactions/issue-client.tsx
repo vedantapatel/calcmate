@@ -126,6 +126,7 @@ export function IssueClient({
   const availableRolls = useMemo(() => {
     if (!selectedPipe?.rolls) return [];
     return selectedPipe.rolls.filter((r) => {
+      if (r.status === 'inactive') return false;
       if (r.remaining_weight_g != null) return Number(r.remaining_weight_g) > 0;
       if (r.remaining_length_ft != null) return Number(r.remaining_length_ft) > 0;
       return true;
