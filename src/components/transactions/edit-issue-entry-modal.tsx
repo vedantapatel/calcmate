@@ -234,7 +234,7 @@ export function EditIssueEntryModal({
             </label>
             <Select
               required
-              value={employeeId}
+              value={employeeId || ''}
               onChange={(e) => setEmployeeId(e.target.value)}
             >
               {activeEmployees.map((emp) => (

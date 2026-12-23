@@ -1,10 +1,20 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { UserPlus, CheckCircle2, AlertCircle, KeyRound, Building2, Copy } from 'lucide-react';
+import {
+  UserPlus,
+  CheckCircle2,
+  AlertCircle,
+  KeyRound,
+  Building2,
+  Copy,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import {
   createUserAccountAction,
+  deleteUserAccountAction,
   linkUserEmployeeAction,
   updateJoiningPasswordAction,
   updateUserProfileAction,
@@ -14,22 +24,46 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 export function UsersClient({
   initialUsers,
   initialEmployees = [],
   currentUserId,
   organization,
+  onUsersChange,
+  onEmployeesChange,
 }: {
   initialUsers: UserProfile[];
   initialEmployees?: Employee[];
   currentUserId: string;
   organization: Organization | null;
   hasServiceRoleKey: boolean;
+  onUsersChange?: React.Dispatch<React.SetStateAction<UserProfile[]>>;
+  onEmployeesChange?: React.Dispatch<React.SetStateAction<Employee[]>>;
 }) {
   const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
   const [employees, setEmployees] = useState(initialEmployees);
+  const [userSearch, setUserSearch] = useState('');
+
+  useEffect(() => {
+    setUsers(initialUsers);
+  }, [initialUsers]);
+
+  useEffect(() => {
+    setEmployees(initialEmployees);
+  }, [initialEmployees]);
+
+  function updateUsers(updater: React.SetStateAction<UserProfile[]>) {
+    setUsers(updater);
+    onUsersChange?.(updater);
+  }
+
+  function updateEmployees(updater: React.SetStateAction<Employee[]>) {
+    setEmployees(updater);
+    onEmployeesChange?.(updater);
+  }
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -59,6 +93,34 @@ export function UsersClient({
     return map;
   }, [employees]);
 
+  const activeEmployeeOptions = useMemo(
+    () =>
+      employees
+        .filter((emp) => emp.status === 'active')
+        .map((emp) => ({
+          value: emp.id,
+          label: `${emp.full_name} (${emp.employee_code})`,
+          subLabel: emp.phone || undefined,
+        })),
+    [employees]
+  );
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return sortedUsers;
+    return sortedUsers.filter((u) => {
+      const matched = employeeByUserId.get(u.id);
+      return (
+        u.display_name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
+        (matched &&
+          (matched.full_name.toLowerCase().includes(q) ||
+            matched.employee_code.toLowerCase().includes(q)))
+      );
+    });
+  }, [sortedUsers, userSearch, employeeByUserId]);
+
   const [newJoinPass, setNewJoinPass] = useState('');
   const [joinSaving, setJoinSaving] = useState(false);
 
@@ -85,6 +147,10 @@ export function UsersClient({
   const [orgPassInput, setOrgPassInput] = useState('');
   const [orgPassError, setOrgPassError] = useState<string | null>(null);
   const [orgPassSubmitting, setOrgPassSubmitting] = useState(false);
+
+  const [deleteUserTarget, setDeleteUserTarget] = useState<UserProfile | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+  const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
 
   async function handleUpdateJoinPassword(e: React.FormEvent) {
     e.preventDefault();
@@ -119,9 +185,9 @@ export function UsersClient({
     if (!res.ok) {
       return { ok: false, error: res.error };
     }
-    setUsers((prev) => [...prev.filter((u) => u.id !== res.data.id), res.data]);
+    updateUsers((prev) => [...prev.filter((u) => u.id !== res.data.id), res.data]);
     if (payload.employee_id) {
-      setEmployees((prev) =>
+      updateEmployees((prev) =>
         prev.map((emp) =>
           emp.id === payload.employee_id ? { ...emp, user_id: res.data.id } : emp
         )
@@ -170,7 +236,7 @@ export function UsersClient({
       setError(res.error);
       return;
     }
-    setEmployees((prev) =>
+    updateEmployees((prev) =>
       prev.map((emp) => {
         if (emp.user_id === userId && emp.id !== employeeId) {
           return { ...emp, user_id: null };
@@ -205,7 +271,7 @@ export function UsersClient({
       setError(res.error);
       return;
     }
-    setUsers((prev) => prev.map((item) => (item.id === u.id ? res.data : item)));
+    updateUsers((prev) => prev.map((item) => (item.id === u.id ? res.data : item)));
     setToast(`Updated ${u.display_name}`);
   }
 
@@ -234,7 +300,7 @@ export function UsersClient({
         setOrgPassError(res.error);
         return;
       }
-      setUsers((prev) => prev.map((item) => (item.id === user.id ? res.data : item)));
+      updateUsers((prev) => prev.map((item) => (item.id === user.id ? res.data : item)));
       setToast(`Updated ${user.display_name} to ${nextRole}.`);
       setPendingAction(null);
       setOrgPassInput('');
@@ -257,6 +323,27 @@ export function UsersClient({
     }
     setPendingAction(null);
     setOrgPassInput('');
+  }
+
+  async function handleConfirmDeleteUser() {
+    if (!deleteUserTarget) return;
+    setDeletingUser(true);
+    setDeleteUserError(null);
+    const res = await deleteUserAccountAction(deleteUserTarget.id);
+    setDeletingUser(false);
+    if (!res.ok) {
+      setDeleteUserError(res.error);
+      return;
+    }
+    const deletedId = deleteUserTarget.id;
+    const deletedName = deleteUserTarget.display_name;
+    updateUsers((prev) => prev.filter((u) => u.id !== deletedId));
+    updateEmployees((prev) =>
+      prev.map((emp) => (emp.user_id === deletedId ? { ...emp, user_id: null } : emp))
+    );
+    setDeleteUserTarget(null);
+    setToast(`Permanently deleted user account "${deletedName}".`);
+    router.refresh();
   }
 
   function copyOrgCode() {
@@ -389,17 +476,14 @@ export function UsersClient({
             </div>
             <div className="space-y-1">
               <label className="text-xs font-semibold">Match Employee (Optional)</label>
-              <Select
+              <SearchableSelect
+                options={activeEmployeeOptions}
                 value={createEmployeeId}
-                onChange={(e) => setCreateEmployeeId(e.target.value)}
-              >
-                <option value="">No employee matched</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.full_name} ({emp.employee_code})
-                  </option>
-                ))}
-              </Select>
+                onChange={setCreateEmployeeId}
+                placeholder="No employee matched"
+                emptyOptionLabel="No employee matched"
+                searchPlaceholder="Search employee..."
+              />
             </div>
             <Button type="submit" disabled={saving} className="h-11">
               <UserPlus className="h-4 w-4" />
@@ -411,15 +495,29 @@ export function UsersClient({
 
       <Card>
         <CardHeader className="border-b border-[#E7E2DA]">
-          <CardTitle>
-            Registered Users ({users.length})
-            {organization ? ` — ${organization.org_name}` : ''}
-          </CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle>
+              Registered Users ({filteredUsers.length}
+              {userSearch.trim() ? ` of ${users.length}` : ''})
+              {organization ? ` — ${organization.org_name}` : ''}
+            </CardTitle>
+            <div className="relative w-full sm:w-72">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-3" />
+              <Input
+                placeholder="Search user by name, email, role..."
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                className="pl-9 h-10 text-xs"
+              />
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="p-0">
-          {users.length === 0 ? (
+          {filteredUsers.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500">
-              No registered users found in your organisation yet.
+              {users.length === 0
+                ? 'No registered users found in your organisation yet.'
+                : 'No users match your search.'}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -435,7 +533,7 @@ export function UsersClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7E2DA]">
-                {sortedUsers.map((u) => {
+                {filteredUsers.map((u) => {
                   const matchedEmp = employeeByUserId.get(u.id);
                   return (
                   <tr key={u.id}>
@@ -456,19 +554,16 @@ export function UsersClient({
                         <option value="viewer">viewer</option>
                       </Select>
                     </td>
-                    <td className="px-5 py-3.5">
-                      <Select
+                    <td className="px-5 py-3.5 min-w-[210px]">
+                      <SearchableSelect
+                        options={activeEmployeeOptions}
                         value={matchedEmp?.id || ''}
-                        onChange={(e) => handleMatchEmployee(u.id, e.target.value)}
-                        className="h-8 w-44 text-xs"
-                      >
-                        <option value="">— Not matched —</option>
-                        {employees.map((emp) => (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.full_name} ({emp.employee_code})
-                          </option>
-                        ))}
-                      </Select>
+                        onChange={(val) => handleMatchEmployee(u.id, val)}
+                        placeholder="— Not matched —"
+                        emptyOptionLabel="— Not matched —"
+                        searchPlaceholder="Search employee..."
+                        className="w-52"
+                      />
                     </td>
                     <td className="px-5 py-3.5">
                       <Badge variant={u.status === 'active' ? 'success' : 'default'}>
@@ -477,19 +572,32 @@ export function UsersClient({
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       {u.id !== currentUserId && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            handleRoleOrStatusChange(
-                              u,
-                              u.role,
-                              u.status === 'active' ? 'inactive' : 'active'
-                            )
-                          }
-                        >
-                          {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                        </Button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              handleRoleOrStatusChange(
+                                u,
+                                u.role,
+                                u.status === 'active' ? 'inactive' : 'active'
+                              )
+                            }
+                          >
+                            {u.status === 'active' ? 'Deactivate' : 'Activate'}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setDeleteUserTarget(u);
+                              setDeleteUserError(null);
+                            }}
+                            title="Delete User Account"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                          </Button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -560,6 +668,51 @@ export function UsersClient({
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {deleteUserTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-red-600 border border-red-200 shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Delete User Account
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  Are you sure you want to permanently delete <strong>{deleteUserTarget.display_name}</strong> ({deleteUserTarget.email})? They will no longer be able to sign in, and any linked employee will be unlinked.
+                </p>
+              </div>
+            </div>
+
+            {deleteUserError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{deleteUserError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deletingUser}
+                onClick={() => setDeleteUserTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deletingUser}
+                onClick={handleConfirmDeleteUser}
+              >
+                {deletingUser ? 'Deleting...' : 'Delete User'}
+              </Button>
+            </div>
           </div>
         </div>
       )}

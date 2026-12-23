@@ -393,6 +393,36 @@ export async function linkUserEmployeeAction(
   }
 }
 
+export async function deleteUserAccountAction(
+  targetUserId: string
+): Promise<ActionResult<boolean>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    if (targetUserId === ctx.userId) {
+      return { ok: false, error: 'You cannot delete your own admin account.' };
+    }
+
+    const supabase = await createClient();
+    const { error } = await supabase.rpc('admin_delete_user_account', {
+      p_user_id: targetUserId,
+    });
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    revalidatePath('/employees');
+    revalidatePath('/users');
+    revalidatePath('/audit-logs');
+    return { ok: true, data: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to delete user account',
+    };
+  }
+}
+
 export async function resetAllEntryDataAction(
   orgPassword: string
 ): Promise<ActionResult<{ deleted_issues: number; deleted_returns: number }>> {

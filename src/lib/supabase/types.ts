@@ -129,7 +129,7 @@ export interface Site {
 export interface IssueTransaction {
   id: string;
   transaction_number: string;
-  employee_id: string;
+  employee_id: string | null;
   employee_name_snapshot: string;
   pipe_specification_id: string;
   pipe_code_snapshot: string;
@@ -154,7 +154,7 @@ export interface IssueTransaction {
   reversal_reason: string | null;
   reversed_by: string | null;
   reversed_at: string | null;
-  created_by: string;
+  created_by: string | null;
   created_at: string;
   idempotency_key: string | null;
 }
@@ -163,7 +163,7 @@ export interface ReturnTransaction {
   id: string;
   transaction_number: string;
   issue_transaction_id: string;
-  employee_id: string;
+  employee_id: string | null;
   original_input_unit: WeightUnit;
   returned_weight_g: string;
   returned_length_ft: string;
@@ -174,7 +174,7 @@ export interface ReturnTransaction {
   reversal_reason: string | null;
   reversed_by: string | null;
   reversed_at: string | null;
-  created_by: string;
+  created_by: string | null;
   created_at: string;
   idempotency_key: string | null;
 }
@@ -204,7 +204,7 @@ export type EmployeeReturnRequestStatus = 'pending' | 'verified' | 'rejected';
 export interface EmployeeReturnRequest {
   id: string;
   organization_id: string | null;
-  employee_id: string;
+  employee_id: string | null;
   issue_transaction_id: string;
   site_name: string;
   pipe_specification_id: string;

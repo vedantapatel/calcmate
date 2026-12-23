@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   UserPlus,
@@ -12,9 +13,11 @@ import {
   X,
   AlertCircle,
   CheckCircle2,
+  Trash2,
 } from 'lucide-react';
 import {
   createEmployeeAction,
+  deleteEmployeeAction,
   toggleEmployeeStatusAction,
   updateEmployeeAction,
 } from '@/lib/actions/employees';
@@ -24,12 +27,14 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 interface EmployeesClientProps {
   initialEmployees: Employee[];
   canEdit: boolean;
   isAdmin?: boolean;
   users?: UserProfile[];
+  onEmployeesChange?: React.Dispatch<React.SetStateAction<Employee[]>>;
 }
 
 export function EmployeesClient({
@@ -37,8 +42,24 @@ export function EmployeesClient({
   canEdit,
   isAdmin = false,
   users = [],
+  onEmployeesChange,
 }: EmployeesClientProps) {
+  const router = useRouter();
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
+
+  useEffect(() => {
+    setEmployees(initialEmployees);
+  }, [initialEmployees]);
+
+  function updateEmployees(updater: React.SetStateAction<Employee[]>) {
+    setEmployees(updater);
+    onEmployeesChange?.(updater);
+  }
+
+  const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
+  const [deleteEntryMode, setDeleteEntryMode] = useState<'anonymize' | 'delete_entries'>('anonymize');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('active');
   const [modalOpen, setModalOpen] = useState(false);
@@ -113,10 +134,10 @@ export function EmployeesClient({
     }
 
     if (editing) {
-      setEmployees((prev) => prev.map((item) => (item.id === editing.id ? res.data : item)));
+      updateEmployees((prev) => prev.map((item) => (item.id === editing.id ? res.data : item)));
       setToast(`Updated employee ${res.data.full_name}`);
     } else {
-      setEmployees((prev) => [...prev, res.data]);
+      updateEmployees((prev) => [...prev, res.data]);
       setToast(`Added employee ${res.data.full_name}`);
     }
     setModalOpen(false);
@@ -129,7 +150,7 @@ export function EmployeesClient({
       setToast(res.error);
       return;
     }
-    setEmployees((prev) => prev.map((item) => (item.id === emp.id ? res.data : item)));
+    updateEmployees((prev) => prev.map((item) => (item.id === emp.id ? res.data : item)));
     setToast(
       `${res.data.full_name} marked as ${res.data.status === 'active' ? 'Active' : 'Inactive'}`
     );
@@ -142,7 +163,7 @@ export function EmployeesClient({
         setToast(res.error);
         return;
       }
-      setEmployees((prev) =>
+      updateEmployees((prev) =>
         prev.map((item) => {
           if (item.id === empId) return { ...item, user_id: userId };
           if (item.user_id === userId) return { ...item, user_id: null };
@@ -158,7 +179,7 @@ export function EmployeesClient({
           setToast(res.error);
           return;
         }
-        setEmployees((prev) =>
+        updateEmployees((prev) =>
           prev.map((item) =>
             item.id === empId ? { ...item, user_id: null } : item
           )
@@ -167,6 +188,37 @@ export function EmployeesClient({
       }
     }
   }
+
+  async function handleConfirmDeleteEmployee() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const res = await deleteEmployeeAction(deleteTarget.id, deleteEntryMode);
+    setDeleting(false);
+    if (!res.ok) {
+      setDeleteError(res.error);
+      return;
+    }
+    const deletedName = deleteTarget.full_name;
+    updateEmployees((prev) => prev.filter((item) => item.id !== deleteTarget.id));
+    setDeleteTarget(null);
+    setToast(
+      deleteEntryMode === 'delete_entries'
+        ? `Permanently deleted ${deletedName} and all their entries.`
+        : `Permanently deleted ${deletedName}. Existing entries kept as "Entry by Deleted Employee".`
+    );
+    router.refresh();
+  }
+
+  const userSelectOptions = useMemo(
+    () =>
+      users.map((u) => ({
+        value: u.id,
+        label: `${u.display_name} (${u.role})`,
+        subLabel: u.email,
+      })),
+    [users]
+  );
 
   return (
     <div className="space-y-5">
@@ -256,19 +308,16 @@ export function EmployeesClient({
                         {emp.joining_date || '—'}
                       </td>
                       {isAdmin && (
-                        <td className="px-5 py-3.5">
-                          <Select
+                        <td className="px-5 py-3.5 min-w-[210px]">
+                          <SearchableSelect
+                            options={userSelectOptions}
                             value={emp.user_id || ''}
-                            onChange={(e) => handleMatchUser(emp.id, e.target.value)}
-                            className="h-8 w-44 text-xs"
-                          >
-                            <option value="">— Not matched —</option>
-                            {users.map((u) => (
-                              <option key={u.id} value={u.id}>
-                                {u.display_name} ({u.role})
-                              </option>
-                            ))}
-                          </Select>
+                            onChange={(val) => handleMatchUser(emp.id, val)}
+                            placeholder="— Not matched —"
+                            emptyOptionLabel="— Not matched —"
+                            searchPlaceholder="Search user..."
+                            className="w-52"
+                          />
                         </td>
                       )}
                       <td className="px-5 py-3.5">
@@ -308,6 +357,20 @@ export function EmployeesClient({
                                   }
                                 />
                               </Button>
+                              {isAdmin && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setDeleteTarget(emp);
+                                    setDeleteEntryMode('anonymize');
+                                    setDeleteError(null);
+                                  }}
+                                  title="Permanently Delete Employee"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                                </Button>
+                              )}
                             </>
                           )}
                         </div>
@@ -430,6 +493,104 @@ export function EmployeesClient({
           </div>
         )}
       </AnimatePresence>
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-50 text-red-600 border border-red-200 shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Permanently Delete Employee
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  You are about to permanently delete <strong>{deleteTarget.full_name}</strong> ({deleteTarget.employee_code}). This cannot be undone. Choose how to handle their existing issue/return entries:
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <label
+                className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-colors ${
+                  deleteEntryMode === 'anonymize'
+                    ? 'border-[#B85D32] bg-[#FDF3ED]/60'
+                    : 'border-[#E7E2DA] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="deleteEntryMode"
+                  value="anonymize"
+                  checked={deleteEntryMode === 'anonymize'}
+                  onChange={() => setDeleteEntryMode('anonymize')}
+                  className="mt-0.5 accent-[#B85D32]"
+                />
+                <div className="text-xs">
+                  <p className="font-semibold text-slate-900">
+                    Keep entries as &ldquo;Entry by Deleted Employee&rdquo;
+                  </p>
+                  <p className="text-slate-500 mt-0.5">
+                    Employee is permanently deleted, but all their past issue &amp; return entries remain in history and reports labeled &ldquo;Entry by Deleted Employee&rdquo;.
+                  </p>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer transition-colors ${
+                  deleteEntryMode === 'delete_entries'
+                    ? 'border-red-500 bg-red-50/70'
+                    : 'border-[#E7E2DA] hover:bg-[#FAF8F5]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="deleteEntryMode"
+                  value="delete_entries"
+                  checked={deleteEntryMode === 'delete_entries'}
+                  onChange={() => setDeleteEntryMode('delete_entries')}
+                  className="mt-0.5 accent-red-600"
+                />
+                <div className="text-xs">
+                  <p className="font-semibold text-red-900">
+                    Delete employee &amp; all their entries
+                  </p>
+                  <p className="text-red-700/80 mt-0.5">
+                    Permanently deletes the employee along with every issue &amp; return entry linked to them.
+                  </p>
+                </div>
+              </label>
+            </div>
+
+            {deleteError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={deleting}
+                onClick={handleConfirmDeleteEmployee}
+              >
+                {deleting ? 'Deleting...' : 'Delete Permanently'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

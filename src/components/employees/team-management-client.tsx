@@ -35,6 +35,8 @@ export function TeamManagementClient({
   const [activeTab, setActiveTab] = useState<TeamTab>(
     initialTab === 'users' && isAdmin ? 'users' : 'employees'
   );
+  const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
+  const [users, setUsers] = useState<UserProfile[]>(initialUsers);
 
   const options: Array<{
     id: TeamTab;
@@ -128,10 +130,11 @@ export function TeamManagementClient({
             transition={{ duration: 0.16 }}
           >
             <EmployeesClient
-              initialEmployees={initialEmployees}
+              initialEmployees={employees}
               canEdit={canEditEmployees}
               isAdmin={isAdmin}
-              users={initialUsers}
+              users={users}
+              onEmployeesChange={setEmployees}
             />
           </motion.div>
         )}
@@ -145,11 +148,13 @@ export function TeamManagementClient({
             transition={{ duration: 0.16 }}
           >
             <UsersClient
-              initialUsers={initialUsers}
-              initialEmployees={initialEmployees}
+              initialUsers={users}
+              initialEmployees={employees}
               currentUserId={currentUserId}
               organization={organization}
               hasServiceRoleKey={hasServiceRoleKey}
+              onUsersChange={setUsers}
+              onEmployeesChange={setEmployees}
             />
           </motion.div>
         )}

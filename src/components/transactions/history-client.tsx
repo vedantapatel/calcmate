@@ -103,8 +103,9 @@ export function HistoryClient({
   const employeeOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const i of issues) {
-      if (!map.has(i.employee_id)) {
-        map.set(i.employee_id, i.employee_name_snapshot);
+      const empKey = i.employee_id || '__deleted_employee__';
+      if (!map.has(empKey)) {
+        map.set(empKey, i.employee_name_snapshot);
       }
     }
     return Array.from(map.entries())
@@ -172,7 +173,7 @@ export function HistoryClient({
         return {
           id: i.id,
           txNumber: i.transaction_number,
-          employeeId: i.employee_id,
+          employeeId: i.employee_id || '__deleted_employee__',
           employeeName: i.employee_name_snapshot,
           pipeId: i.pipe_specification_id,
           pipeLabel: `${i.pipe_code_snapshot} · ${i.pipe_name_snapshot}`,

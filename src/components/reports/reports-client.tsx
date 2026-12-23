@@ -37,8 +37,9 @@ export function ReportsClient({
   const employeeOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const i of issues) {
-      if (i.status === 'posted' && !map.has(i.employee_id)) {
-        map.set(i.employee_id, i.employee_name_snapshot);
+      const empKey = i.employee_id || '__deleted_employee__';
+      if (i.status === 'posted' && !map.has(empKey)) {
+        map.set(empKey, i.employee_name_snapshot);
       }
     }
     return Array.from(map.entries())
@@ -136,7 +137,8 @@ export function ReportsClient({
     >();
 
     for (const i of filteredIssues) {
-      const cur = map.get(i.employee_id) || {
+      const empKey = i.employee_id || '__deleted_employee__';
+      const cur = map.get(empKey) || {
         name: i.employee_name_snapshot,
         issuesCount: 0,
         issW: new Decimal(0),
@@ -147,13 +149,14 @@ export function ReportsClient({
       cur.issuesCount++;
       cur.issW = cur.issW.plus(i.net_weight_g);
       cur.issL = cur.issL.plus(i.calculated_length_ft);
-      map.set(i.employee_id, cur);
+      map.set(empKey, cur);
     }
 
     for (const r of filteredReturns) {
+      const empKey = r.employee_id || '__deleted_employee__';
       const parent = issueMap.get(r.issue_transaction_id);
-      const cur = map.get(r.employee_id) || {
-        name: parent?.employee_name_snapshot || 'Employee',
+      const cur = map.get(empKey) || {
+        name: parent?.employee_name_snapshot || 'Entry by Deleted Employee',
         issuesCount: 0,
         issW: new Decimal(0),
         issL: new Decimal(0),
@@ -162,7 +165,7 @@ export function ReportsClient({
       };
       cur.retW = cur.retW.plus(r.returned_weight_g);
       cur.retL = cur.retL.plus(r.returned_length_ft);
-      map.set(r.employee_id, cur);
+      map.set(empKey, cur);
     }
 
     return Array.from(map.entries()).map(([id, v]) => ({

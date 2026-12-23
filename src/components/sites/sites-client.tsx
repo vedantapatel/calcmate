@@ -1160,7 +1160,7 @@ export function SitesClient({
                                 {formatDateTimeInTz(req.created_at, timezone)}
                               </td>
                               <td className="px-4 py-2.5 font-medium text-slate-800">
-                                {employeeNameMap.get(req.employee_id) || 'Employee'}
+                                {employeeNameMap.get(req.employee_id || '') || 'Employee'}
                               </td>
                               <td className="px-4 py-2.5 text-slate-700">
                                 {req.pipe_code_snapshot} · {req.pipe_name_snapshot}
