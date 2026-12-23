@@ -18,7 +18,8 @@ import {
   toggleEmployeeStatusAction,
   updateEmployeeAction,
 } from '@/lib/actions/employees';
-import type { Employee } from '@/lib/supabase/types';
+import { linkUserEmployeeAction } from '@/lib/actions/admin';
+import type { Employee, UserProfile } from '@/lib/supabase/types';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select, Textarea } from '@/components/ui/input';
@@ -27,11 +28,15 @@ import { Badge } from '@/components/ui/badge';
 interface EmployeesClientProps {
   initialEmployees: Employee[];
   canEdit: boolean;
+  isAdmin?: boolean;
+  users?: UserProfile[];
 }
 
 export function EmployeesClient({
   initialEmployees,
   canEdit,
+  isAdmin = false,
+  users = [],
 }: EmployeesClientProps) {
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
   const [search, setSearch] = useState('');
@@ -130,6 +135,39 @@ export function EmployeesClient({
     );
   }
 
+  async function handleMatchUser(empId: string, userId: string) {
+    if (userId) {
+      const res = await linkUserEmployeeAction(userId, empId);
+      if (!res.ok) {
+        setToast(res.error);
+        return;
+      }
+      setEmployees((prev) =>
+        prev.map((item) => {
+          if (item.id === empId) return { ...item, user_id: userId };
+          if (item.user_id === userId) return { ...item, user_id: null };
+          return item;
+        })
+      );
+      setToast('Matched employee to user account.');
+    } else {
+      const currentEmp = employees.find((e) => e.id === empId);
+      if (currentEmp?.user_id) {
+        const res = await linkUserEmployeeAction(currentEmp.user_id, null);
+        if (!res.ok) {
+          setToast(res.error);
+          return;
+        }
+        setEmployees((prev) =>
+          prev.map((item) =>
+            item.id === empId ? { ...item, user_id: null } : item
+          )
+        );
+        setToast('Unlinked user account from employee.');
+      }
+    }
+  }
+
   return (
     <div className="space-y-5">
       {toast && (
@@ -190,6 +228,9 @@ export function EmployeesClient({
                     <th className="px-5 py-3 font-semibold">Full Name</th>
                     <th className="px-5 py-3 font-semibold">Phone</th>
                     <th className="px-5 py-3 font-semibold">Joining Date</th>
+                    {isAdmin && (
+                      <th className="px-5 py-3 font-semibold">Matched User</th>
+                    )}
                     <th className="px-5 py-3 font-semibold">Status</th>
                     <th className="px-5 py-3 font-semibold text-right">Actions</th>
                   </tr>
@@ -214,6 +255,22 @@ export function EmployeesClient({
                       <td className="px-5 py-3.5 text-slate-600 text-xs">
                         {emp.joining_date || '—'}
                       </td>
+                      {isAdmin && (
+                        <td className="px-5 py-3.5">
+                          <Select
+                            value={emp.user_id || ''}
+                            onChange={(e) => handleMatchUser(emp.id, e.target.value)}
+                            className="h-8 w-44 text-xs"
+                          >
+                            <option value="">— Not matched —</option>
+                            {users.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.display_name} ({u.role})
+                              </option>
+                            ))}
+                          </Select>
+                        </td>
+                      )}
                       <td className="px-5 py-3.5">
                         <Badge variant={emp.status === 'active' ? 'success' : 'default'}>
                           {emp.status}

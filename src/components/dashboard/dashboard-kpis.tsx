@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import Decimal from 'decimal.js';
 import { Users, ArrowUpRight, RotateCcw, PackageCheck, Filter } from 'lucide-react';
 import type { PipeWithActiveCalibration } from '@/lib/supabase/types';
@@ -96,27 +97,31 @@ export function DashboardKpis({
       value: String(activeEmployees),
       secondaryValue: null as string | null,
       sub: 'Registered technicians',
+      href: '/employees',
       icon: Users,
     },
     {
       label: 'Total Issued',
       value: formatLengthFt(stats.totalIssuedLengthFt, precision),
       secondaryValue: formatWeightG(stats.totalIssuedWeightG),
-      sub: `${stats.issueCount} issues`,
+      sub: `${stats.issueCount} issues · View breakdown →`,
+      href: '/reports',
       icon: ArrowUpRight,
     },
     {
       label: 'Total Returned',
       value: formatLengthFt(stats.totalReturnedLengthFt, precision),
       secondaryValue: formatWeightG(stats.totalReturnedWeightG),
-      sub: 'Returned to store',
+      sub: 'Returned to store · View breakdown →',
+      href: '/reports',
       icon: RotateCcw,
     },
     {
       label: 'Net Consumption',
       value: formatLengthFt(stats.netLengthFt, precision),
       secondaryValue: formatWeightG(stats.netWeightG),
-      sub: 'Issued minus returned',
+      sub: 'Issued minus returned · View breakdown →',
+      href: '/reports',
       icon: PackageCheck,
     },
   ];
@@ -156,27 +161,29 @@ export function DashboardKpis({
           const Icon = kpi.icon;
           return (
             <StaggerItem key={kpi.label}>
-              <Card className="hover:border-[#D9C7B8] transition-colors">
-                <CardContent className="p-5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      {kpi.label}
-                    </span>
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FAF8F5] text-[#B85D32] border border-[#E7E2DA]">
-                      <Icon className="h-4 w-4" />
+              <Link href={kpi.href} className="block">
+                <Card className="hover:border-[#B85D32]/60 transition-colors cursor-pointer">
+                  <CardContent className="p-5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        {kpi.label}
+                      </span>
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FAF8F5] text-[#B85D32] border border-[#E7E2DA]">
+                        <Icon className="h-4 w-4" />
+                      </div>
                     </div>
-                  </div>
-                  <p className="mt-2.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                    {kpi.value}
-                  </p>
-                  {kpi.secondaryValue && (
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-slate-700 tabular-nums">
-                      {kpi.secondaryValue}
+                    <p className="mt-2.5 font-mono text-2xl font-bold text-slate-900 tabular-nums underline decoration-[#B85D32]/30 underline-offset-4">
+                      {kpi.value}
                     </p>
-                  )}
-                  <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
-                </CardContent>
-              </Card>
+                    {kpi.secondaryValue && (
+                      <p className="mt-0.5 font-mono text-sm font-semibold text-slate-700 tabular-nums">
+                        {kpi.secondaryValue}
+                      </p>
+                    )}
+                    <p className="mt-1 text-xs text-slate-500">{kpi.sub}</p>
+                  </CardContent>
+                </Card>
+              </Link>
             </StaggerItem>
           );
         })}

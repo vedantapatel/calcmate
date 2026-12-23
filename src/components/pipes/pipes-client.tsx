@@ -41,6 +41,7 @@ import type {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Textarea } from '@/components/ui/input';
+import { ComboSuggestInput } from '@/components/ui/combo-suggest-input';
 import { Badge } from '@/components/ui/badge';
 import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
@@ -117,6 +118,37 @@ export function PipesClient({
     if (calMethod !== 'sample' || !sampleWeightG || !sampleLengthFt) return null;
     return calculateSampleGramsPerFoot(sampleWeightG, sampleLengthFt);
   }, [calMethod, sampleWeightG, sampleLengthFt]);
+
+  const nameSuggestions = useMemo(
+    () => [
+      ...pipes.map((p) => p.pipe_name),
+      '1/4" Soft Copper Coil',
+      '3/8" Soft Copper Coil',
+      '1/2" Soft Copper Coil',
+      '5/8" Soft Copper Coil',
+      '3/4" Hard Copper Pipe',
+      'Armaflex Insulation 1/4"',
+      'Armaflex Insulation 3/8"',
+      'Armaflex Insulation 1/2"',
+      'PVC Drain Pipe 25mm',
+      '3-Core Copper Cable 2.5 sqmm',
+      '4-Core Copper Cable 1.5 sqmm',
+    ],
+    [pipes]
+  );
+
+  const typeSuggestions = useMemo(
+    () => [
+      ...pipes.map((p) => p.material_type || ''),
+      'Copper Pipe',
+      'Insulation',
+      'PVC Drain Pipe',
+      'Electrical Cable',
+      'Refrigerant',
+      'Consumable',
+    ],
+    [pipes]
+  );
 
   const filteredPipes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1032,19 +1064,21 @@ export function PipesClient({
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold">Display Name *</label>
-                    <Input
+                    <ComboSuggestInput
                       required
                       placeholder='e.g. 1/4" Soft Copper Coil'
                       value={pipeName}
-                      onChange={(e) => setPipeName(e.target.value)}
+                      onChange={setPipeName}
+                      suggestions={nameSuggestions}
                     />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold">Type of Material</label>
-                    <Input
+                    <ComboSuggestInput
                       placeholder="e.g. Copper Pipe, Insulation, PVC"
                       value={materialType}
-                      onChange={(e) => setMaterialType(e.target.value)}
+                      onChange={setMaterialType}
+                      suggestions={typeSuggestions}
                     />
                   </div>
                 </div>

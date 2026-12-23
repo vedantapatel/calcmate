@@ -39,6 +39,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
+import { ComboSuggestInput } from '@/components/ui/combo-suggest-input';
 import { Badge } from '@/components/ui/badge';
 import { AnimatedNumber } from '@/components/ui/animated-number';
 import { cn } from '@/lib/utils/cn';
@@ -1149,20 +1150,39 @@ export function CopperCalculator({
                   <label className="text-xs font-semibold text-slate-700">
                     Material Model Name *
                   </label>
-                  <Input
+                  <ComboSuggestInput
                     placeholder="Enter material name"
                     value={newPipeName}
-                    onChange={(e) => setNewPipeName(e.target.value)}
+                    onChange={setNewPipeName}
+                    suggestions={[
+                      ...pipeList.map((p) => p.pipe_name),
+                      '1/4" Soft Copper Coil',
+                      '3/8" Soft Copper Coil',
+                      '1/2" Soft Copper Coil',
+                      '5/8" Soft Copper Coil',
+                      '3/4" Hard Copper Pipe',
+                      'Armaflex Insulation 1/4"',
+                      'PVC Drain Pipe 25mm',
+                      '3-Core Copper Cable 2.5 sqmm',
+                    ]}
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-700">
                     Type of Material
                   </label>
-                  <Input
+                  <ComboSuggestInput
                     placeholder="e.g. Copper Pipe, PVC"
                     value={newMaterialType}
-                    onChange={(e) => setNewMaterialType(e.target.value)}
+                    onChange={setNewMaterialType}
+                    suggestions={[
+                      ...pipeList.map((p) => p.material_type || ''),
+                      'Copper Pipe',
+                      'Insulation',
+                      'PVC Drain Pipe',
+                      'Electrical Cable',
+                      'Consumable',
+                    ]}
                   />
                 </div>
               </div>

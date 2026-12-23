@@ -1,9 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Decimal from 'decimal.js';
 import { motion } from 'framer-motion';
-import { RotateCcw, CheckCircle2, AlertCircle, Info } from 'lucide-react';
+import { ArrowUpRight, RotateCcw, CheckCircle2, AlertCircle, Info } from 'lucide-react';
 import {
   calculateReturnFromIssue,
   formatFeetAndInches,
@@ -27,6 +28,7 @@ interface ReturnClientProps {
   initialSiteName?: string;
   lockSiteName?: boolean;
   onSuccess?: () => void;
+  onMakeIssue?: () => void;
 }
 
 export function ReturnClient({
@@ -38,7 +40,9 @@ export function ReturnClient({
   initialSiteName = '',
   lockSiteName = false,
   onSuccess,
+  onMakeIssue,
 }: ReturnClientProps) {
+  const router = useRouter();
   const [siteName, setSiteName] = useState(initialSiteName);
   const [employeeId, setEmployeeId] = useState('');
   const [issueId, setIssueId] = useState('');
@@ -48,33 +52,48 @@ export function ReturnClient({
   const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [localReturnedG, setLocalReturnedG] = useState<Record<string, number>>({});
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReturnTransaction | null>(null);
 
+  const effectiveOpenIssues = useMemo(() => {
+    return openIssues
+      .map((i) => {
+        const extraG = localReturnedG[i.id] || 0;
+        const remG = Math.max(0, Number(i.remaining_weight_g) - extraG);
+        const cal = Number(i.grams_per_foot_snapshot) || 1;
+        const remFt = Math.max(0, remG / cal);
+        return {
+          ...i,
+          remaining_weight_g: remG.toFixed(4),
+          remaining_length_ft: remFt.toFixed(4),
+        };
+      })
+      .filter((i) => Number(i.remaining_weight_g) > 0.01);
+  }, [openIssues, localReturnedG]);
+
   const siteOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const i of openIssues) {
-      if (Number(i.remaining_weight_g) <= 0) continue;
+    for (const i of effectiveOpenIssues) {
       if (i.site_name) set.add(i.site_name);
     }
     if (initialSiteName) set.add(initialSiteName);
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [openIssues, initialSiteName]);
+  }, [effectiveOpenIssues, initialSiteName]);
 
   const eligibleIssues = useMemo(() => {
-    return openIssues.filter((i) => {
-      if (Number(i.remaining_weight_g) <= 0) return false;
+    return effectiveOpenIssues.filter((i) => {
       if (siteName && (i.site_name || '') !== siteName) return false;
       if (employeeId && i.employee_id !== employeeId) return false;
       return true;
     });
-  }, [openIssues, siteName, employeeId]);
+  }, [effectiveOpenIssues, siteName, employeeId]);
 
   const selectedIssue = useMemo(
-    () => openIssues.find((i) => i.id === issueId) || null,
-    [openIssues, issueId]
+    () => effectiveOpenIssues.find((i) => i.id === issueId) || null,
+    [effectiveOpenIssues, issueId]
   );
 
   function handleReturnWeightChange(val: string) {
@@ -214,8 +233,13 @@ export function ReturnClient({
       return;
     }
 
+    setLocalReturnedG((prev) => ({
+      ...prev,
+      [issueId]: (prev[issueId] || 0) + Number(res.data.returned_weight_g),
+    }));
     setReceipt(res.data);
     onSuccess?.();
+    router.refresh();
   }
 
   function handleReset() {
@@ -274,7 +298,21 @@ export function ReturnClient({
                 <p>{formatDateTimeInTz(receipt.created_at, timezone)}</p>
               </div>
             </div>
-            <div className="pt-4 border-t border-[#E7E2DA] flex justify-end">
+            <div className="pt-4 border-t border-[#E7E2DA] flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  if (onMakeIssue) {
+                    onMakeIssue();
+                  } else {
+                    router.push('/transactions?type=issue');
+                  }
+                }}
+              >
+                <ArrowUpRight className="h-4 w-4" />
+                {lockSiteName ? 'Make Site Issue Entry' : 'Make Issue Entry'}
+              </Button>
               <Button onClick={handleReset}>
                 <RotateCcw className="h-4 w-4" />
                 Record Another Return

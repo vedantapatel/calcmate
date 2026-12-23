@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { UserPlus, CheckCircle2, AlertCircle, KeyRound, Building2, Copy } from 'lucide-react';
 import {
   createUserAccountAction,
+  linkUserEmployeeAction,
   updateJoiningPasswordAction,
   updateUserProfileAction,
 } from '@/lib/actions/admin';
-import type { Organization, UserProfile, UserRole } from '@/lib/supabase/types';
+import type { Employee, Organization, UserProfile, UserRole } from '@/lib/supabase/types';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
@@ -15,21 +16,46 @@ import { Badge } from '@/components/ui/badge';
 
 export function UsersClient({
   initialUsers,
+  initialEmployees = [],
   currentUserId,
   organization,
-  hasServiceRoleKey,
 }: {
   initialUsers: UserProfile[];
+  initialEmployees?: Employee[];
   currentUserId: string;
   organization: Organization | null;
   hasServiceRoleKey: boolean;
 }) {
   const [users, setUsers] = useState(initialUsers);
+  const [employees, setEmployees] = useState(initialEmployees);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<UserRole>('employee');
+  const [createEmployeeId, setCreateEmployeeId] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const sortedUsers = useMemo(() => {
+    const order: Record<UserRole, number> = {
+      admin: 1,
+      operator: 2,
+      employee: 3,
+      viewer: 4,
+    };
+    return [...users].sort((a, b) => {
+      const rDiff = (order[a.role] ?? 99) - (order[b.role] ?? 99);
+      if (rDiff !== 0) return rDiff;
+      return a.display_name.localeCompare(b.display_name);
+    });
+  }, [users]);
+
+  const employeeByUserId = useMemo(() => {
+    const map = new Map<string, Employee>();
+    for (const emp of employees) {
+      if (emp.user_id) map.set(emp.user_id, emp);
+    }
+    return map;
+  }, [employees]);
 
   const [newJoinPass, setNewJoinPass] = useState('');
   const [joinSaving, setJoinSaving] = useState(false);
@@ -61,6 +87,7 @@ export function UsersClient({
       password,
       display_name: displayName,
       role,
+      employee_id: createEmployeeId || undefined,
     });
     setSaving(false);
     if (!res.ok) {
@@ -71,7 +98,29 @@ export function UsersClient({
     setEmail('');
     setPassword('');
     setDisplayName('');
+    setCreateEmployeeId('');
     window.location.reload();
+  }
+
+  async function handleMatchEmployee(userId: string, employeeId: string) {
+    setError(null);
+    const res = await linkUserEmployeeAction(userId, employeeId || null);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setEmployees((prev) =>
+      prev.map((emp) => {
+        if (emp.user_id === userId && emp.id !== employeeId) {
+          return { ...emp, user_id: null };
+        }
+        if (emp.id === employeeId) {
+          return { ...emp, user_id: userId };
+        }
+        return emp;
+      })
+    );
+    setToast('Updated user-employee match.');
   }
 
   async function handleRoleOrStatusChange(
@@ -169,62 +218,74 @@ export function UsersClient({
         </CardContent>
       </Card>
 
-      {hasServiceRoleKey && (
-        <Card>
-          <CardHeader className="border-b border-[#E7E2DA]">
-            <CardTitle>Create New User Account Directly</CardTitle>
-          </CardHeader>
-          <CardContent className="p-6">
-            <form
-              onSubmit={handleCreateUser}
-              className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
-            >
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Display Name *</label>
-                <Input
-                  required
-                  placeholder="e.g. Mahesh Shah"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Email *</label>
-                <Input
-                  type="email"
-                  required
-                  placeholder="staff@umiyaac.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Password (min 8) *</label>
-                <Input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold">Role</label>
-                <Select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
-                  <option value="employee">Employee (Calculator + Own History)</option>
-                  <option value="operator">Operator</option>
-                  <option value="admin">Administrator</option>
-                  <option value="viewer">Read-only Viewer</option>
-                </Select>
-              </div>
-              <Button type="submit" disabled={saving} className="h-11">
-                <UserPlus className="h-4 w-4" />
-                {saving ? 'Creating...' : 'Create User'}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      )}
+      <Card>
+        <CardHeader className="border-b border-[#E7E2DA]">
+          <CardTitle>Create New User Account</CardTitle>
+        </CardHeader>
+        <CardContent className="p-6">
+          <form
+            onSubmit={handleCreateUser}
+            className="grid sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
+          >
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Display Name *</label>
+              <Input
+                required
+                placeholder="e.g. Mahesh Shah"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Email *</label>
+              <Input
+                type="email"
+                required
+                placeholder="staff@umiyaac.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Password (min 8) *</label>
+              <Input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Role</label>
+              <Select value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
+                <option value="employee">Employee (Calculator + Own History)</option>
+                <option value="operator">Operator</option>
+                <option value="admin">Administrator</option>
+                <option value="viewer">Read-only Viewer</option>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Match Employee (Optional)</label>
+              <Select
+                value={createEmployeeId}
+                onChange={(e) => setCreateEmployeeId(e.target.value)}
+              >
+                <option value="">No employee matched</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.full_name} ({emp.employee_code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <Button type="submit" disabled={saving} className="h-11">
+              <UserPlus className="h-4 w-4" />
+              {saving ? 'Creating...' : 'Create User'}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="border-b border-[#E7E2DA]">
@@ -246,12 +307,15 @@ export function UsersClient({
                   <th className="px-5 py-3 font-semibold">Name</th>
                   <th className="px-5 py-3 font-semibold">Email</th>
                   <th className="px-5 py-3 font-semibold">Role</th>
+                  <th className="px-5 py-3 font-semibold">Matched Employee</th>
                   <th className="px-5 py-3 font-semibold">Status</th>
                   <th className="px-5 py-3 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E7E2DA]">
-                {users.map((u) => (
+                {sortedUsers.map((u) => {
+                  const matchedEmp = employeeByUserId.get(u.id);
+                  return (
                   <tr key={u.id}>
                     <td className="px-5 py-3.5 font-semibold">{u.display_name}</td>
                     <td className="px-5 py-3.5 text-slate-600">{u.email}</td>
@@ -268,6 +332,20 @@ export function UsersClient({
                         <option value="operator">operator</option>
                         <option value="employee">employee</option>
                         <option value="viewer">viewer</option>
+                      </Select>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <Select
+                        value={matchedEmp?.id || ''}
+                        onChange={(e) => handleMatchEmployee(u.id, e.target.value)}
+                        className="h-8 w-44 text-xs"
+                      >
+                        <option value="">— Not matched —</option>
+                        {employees.map((emp) => (
+                          <option key={emp.id} value={emp.id}>
+                            {emp.full_name} ({emp.employee_code})
+                          </option>
+                        ))}
                       </Select>
                     </td>
                     <td className="px-5 py-3.5">
@@ -293,7 +371,8 @@ export function UsersClient({
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

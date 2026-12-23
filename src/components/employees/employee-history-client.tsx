@@ -14,6 +14,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import {
+  BreakdownModal,
+  type BreakdownItem,
+} from '@/components/ui/breakdown-modal';
 import { buildCsv, formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
 interface EmployeeHistoryClientProps {
@@ -46,6 +50,10 @@ export function EmployeeHistoryClient({
   >('max');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [breakdown, setBreakdown] = useState<{
+    title: string;
+    items: BreakdownItem[];
+  } | null>(null);
 
   const effectiveViewMode: EmployeeHistoryViewMode =
     allowedViewMode === 'both' ? viewMode : allowedViewMode;
@@ -321,6 +329,58 @@ export function EmployeeHistoryClient({
     URL.revokeObjectURL(url);
   }
 
+  function openEmpBreakdown(opts: {
+    title: string;
+    kind: 'issue' | 'return' | 'all';
+    siteName?: string;
+    pipeId?: string;
+  }) {
+    const items: BreakdownItem[] = [];
+    if (opts.kind === 'all' || opts.kind === 'issue') {
+      for (const i of durationFilteredIssues) {
+        if (i.status !== 'posted') continue;
+        if (opts.siteName && (i.site_name || 'Unassigned Site') !== opts.siteName) continue;
+        if (opts.pipeId && i.pipe_specification_id !== opts.pipeId) continue;
+        items.push({
+          id: i.id,
+          createdAt: i.created_at,
+          txNumber: i.transaction_number,
+          kind: 'issue',
+          employeeName: employee.full_name,
+          siteName: i.site_name || '—',
+          materialLabel: `${i.pipe_code_snapshot} · ${i.pipe_name_snapshot}`,
+          weightG: Number(i.net_weight_g),
+          lengthFt: Number(i.calculated_length_ft),
+        });
+      }
+    }
+    if (opts.kind === 'all' || opts.kind === 'return') {
+      for (const r of durationFilteredReturns) {
+        if (r.status !== 'posted') continue;
+        const parent = issueMap.get(r.issue_transaction_id);
+        if (!parent) continue;
+        if (opts.siteName && (parent.site_name || 'Unassigned Site') !== opts.siteName) continue;
+        if (opts.pipeId && parent.pipe_specification_id !== opts.pipeId) continue;
+        items.push({
+          id: r.id,
+          createdAt: r.created_at,
+          txNumber: r.transaction_number,
+          kind: 'return',
+          employeeName: employee.full_name,
+          siteName: parent.site_name || '—',
+          materialLabel: `${parent.pipe_code_snapshot} · ${parent.pipe_name_snapshot}`,
+          weightG: Number(r.returned_weight_g),
+          lengthFt: Number(r.returned_length_ft),
+        });
+      }
+    }
+    items.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    setBreakdown({ title: opts.title, items });
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -446,36 +506,69 @@ export function EmployeeHistoryClient({
             <p className="mt-1 font-mono text-2xl font-bold">{summary.postedIssueCount}</p>
           </CardContent>
         </Card>
-        <Card>
+        <Card
+          onClick={() =>
+            openEmpBreakdown({
+              title: `${employee.full_name} — Issued Total Breakdown`,
+              kind: 'issue',
+            })
+          }
+          className="cursor-pointer hover:border-[#B85D32]/60 transition-colors"
+        >
           <CardContent className="p-4">
             <p className="text-xs font-bold uppercase text-slate-500">Issued Total</p>
-            <p className="mt-1 font-mono text-xl font-bold text-slate-900">
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900 underline decoration-[#B85D32]/40 underline-offset-4">
               {formatLengthFt(summary.issuedL, precision)}
             </p>
             <p className="mt-0.5 font-mono text-sm font-semibold text-slate-700">
               {formatWeightG(summary.issuedW)}
             </p>
+            <p className="mt-1 text-[10px] text-[#B85D32] font-medium">
+              Click for breakdown →
+            </p>
           </CardContent>
         </Card>
-        <Card>
+        <Card
+          onClick={() =>
+            openEmpBreakdown({
+              title: `${employee.full_name} — Returned Total Breakdown`,
+              kind: 'return',
+            })
+          }
+          className="cursor-pointer hover:border-emerald-500/60 transition-colors"
+        >
           <CardContent className="p-4">
             <p className="text-xs font-bold uppercase text-slate-500">Returned Total</p>
-            <p className="mt-1 font-mono text-xl font-bold text-emerald-700">
+            <p className="mt-1 font-mono text-xl font-bold text-emerald-700 underline decoration-emerald-500/40 underline-offset-4">
               {formatLengthFt(summary.returnedL, precision)}
             </p>
             <p className="mt-0.5 font-mono text-sm font-semibold text-emerald-700/80">
               {formatWeightG(summary.returnedW)}
             </p>
+            <p className="mt-1 text-[10px] text-emerald-700 font-medium">
+              Click for breakdown →
+            </p>
           </CardContent>
         </Card>
-        <Card>
+        <Card
+          onClick={() =>
+            openEmpBreakdown({
+              title: `${employee.full_name} — Net Consumption Breakdown`,
+              kind: 'all',
+            })
+          }
+          className="cursor-pointer hover:border-[#B85D32]/60 transition-colors"
+        >
           <CardContent className="p-4">
             <p className="text-xs font-bold uppercase text-slate-500">Net Consumption</p>
-            <p className="mt-1 font-mono text-xl font-bold text-[#B85D32]">
+            <p className="mt-1 font-mono text-xl font-bold text-[#B85D32] underline decoration-[#B85D32]/40 underline-offset-4">
               {formatLengthFt(summary.netL, precision)}
             </p>
             <p className="mt-0.5 font-mono text-sm font-semibold text-[#9F4D27]">
               {formatWeightG(summary.netW)}
+            </p>
+            <p className="mt-1 text-[10px] text-[#B85D32] font-medium">
+              Click for breakdown →
             </p>
           </CardContent>
         </Card>
@@ -511,28 +604,64 @@ export function EmployeeHistoryClient({
                         </td>
                         <td className="px-4 py-3 text-right font-mono">{s.issuesCount}</td>
                         <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                          <p className="font-semibold text-slate-900">
-                            {formatLengthFt(s.issL.toFixed(4), precision)}
-                          </p>
-                          <p className="text-xs font-medium text-slate-600">
-                            {formatWeightG(s.issW.toFixed(4))}
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEmpBreakdown({
+                                title: `${s.siteName} — Issued Breakdown`,
+                                kind: 'issue',
+                                siteName: s.siteName,
+                              })
+                            }
+                            className="text-right cursor-pointer hover:underline text-slate-900"
+                          >
+                            <p className="font-semibold">
+                              {formatLengthFt(s.issL.toFixed(4), precision)}
+                            </p>
+                            <p className="text-xs font-medium text-slate-600">
+                              {formatWeightG(s.issW.toFixed(4))}
+                            </p>
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                          <p className="font-semibold text-emerald-700">
-                            {formatLengthFt(s.retL.toFixed(4), precision)}
-                          </p>
-                          <p className="text-xs font-medium text-emerald-700/80">
-                            {formatWeightG(s.retW.toFixed(4))}
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEmpBreakdown({
+                                title: `${s.siteName} — Returned Breakdown`,
+                                kind: 'return',
+                                siteName: s.siteName,
+                              })
+                            }
+                            className="text-right cursor-pointer hover:underline text-emerald-700"
+                          >
+                            <p className="font-semibold">
+                              {formatLengthFt(s.retL.toFixed(4), precision)}
+                            </p>
+                            <p className="text-xs font-medium text-emerald-700/80">
+                              {formatWeightG(s.retW.toFixed(4))}
+                            </p>
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                          <p className="font-bold text-[#B85D32]">
-                            {formatLengthFt(s.netL.toFixed(4), precision)}
-                          </p>
-                          <p className="text-xs font-semibold text-[#9F4D27]">
-                            {formatWeightG(s.netW.toFixed(4))}
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEmpBreakdown({
+                                title: `${s.siteName} — Net Consumption Breakdown`,
+                                kind: 'all',
+                                siteName: s.siteName,
+                              })
+                            }
+                            className="text-right cursor-pointer hover:underline text-[#B85D32]"
+                          >
+                            <p className="font-bold">
+                              {formatLengthFt(s.netL.toFixed(4), precision)}
+                            </p>
+                            <p className="text-xs font-semibold text-[#9F4D27]">
+                              {formatWeightG(s.netW.toFixed(4))}
+                            </p>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -575,28 +704,64 @@ export function EmployeeHistoryClient({
                         </td>
                         <td className="px-4 py-3 text-right font-mono">{m.issuesCount}</td>
                         <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                          <p className="font-semibold text-slate-900">
-                            {formatLengthFt(m.issL.toFixed(4), precision)}
-                          </p>
-                          <p className="text-xs font-medium text-slate-600">
-                            {formatWeightG(m.issW.toFixed(4))}
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEmpBreakdown({
+                                title: `${m.code} ${m.name} — Issued Breakdown`,
+                                kind: 'issue',
+                                pipeId: m.id,
+                              })
+                            }
+                            className="text-right cursor-pointer hover:underline text-slate-900"
+                          >
+                            <p className="font-semibold">
+                              {formatLengthFt(m.issL.toFixed(4), precision)}
+                            </p>
+                            <p className="text-xs font-medium text-slate-600">
+                              {formatWeightG(m.issW.toFixed(4))}
+                            </p>
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                          <p className="font-semibold text-emerald-700">
-                            {formatLengthFt(m.retL.toFixed(4), precision)}
-                          </p>
-                          <p className="text-xs font-medium text-emerald-700/80">
-                            {formatWeightG(m.retW.toFixed(4))}
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEmpBreakdown({
+                                title: `${m.code} ${m.name} — Returned Breakdown`,
+                                kind: 'return',
+                                pipeId: m.id,
+                              })
+                            }
+                            className="text-right cursor-pointer hover:underline text-emerald-700"
+                          >
+                            <p className="font-semibold">
+                              {formatLengthFt(m.retL.toFixed(4), precision)}
+                            </p>
+                            <p className="text-xs font-medium text-emerald-700/80">
+                              {formatWeightG(m.retW.toFixed(4))}
+                            </p>
+                          </button>
                         </td>
                         <td className="px-4 py-3 text-right font-mono whitespace-nowrap">
-                          <p className="font-bold text-[#B85D32]">
-                            {formatLengthFt(m.netL.toFixed(4), precision)}
-                          </p>
-                          <p className="text-xs font-semibold text-[#9F4D27]">
-                            {formatWeightG(m.netW.toFixed(4))}
-                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openEmpBreakdown({
+                                title: `${m.code} ${m.name} — Net Consumption Breakdown`,
+                                kind: 'all',
+                                pipeId: m.id,
+                              })
+                            }
+                            className="text-right cursor-pointer hover:underline text-[#B85D32]"
+                          >
+                            <p className="font-bold">
+                              {formatLengthFt(m.netL.toFixed(4), precision)}
+                            </p>
+                            <p className="text-xs font-semibold text-[#9F4D27]">
+                              {formatWeightG(m.netW.toFixed(4))}
+                            </p>
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -699,6 +864,14 @@ export function EmployeeHistoryClient({
           )}
         </CardContent>
       </Card>
+      <BreakdownModal
+        open={Boolean(breakdown)}
+        title={breakdown?.title || ''}
+        items={breakdown?.items || []}
+        timezone={timezone}
+        precision={precision}
+        onClose={() => setBreakdown(null)}
+      />
     </div>
   );
 }

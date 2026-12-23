@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Download, Printer, Search, X, AlertCircle, CheckCircle2, Edit3 } from 'lucide-react';
+import { ArrowUpRight, Download, Printer, Search, X, AlertCircle, CheckCircle2, Edit3 } from 'lucide-react';
 import { deleteIssueEntryAction } from '@/lib/actions/transactions';
 import type {
   Employee,
@@ -13,6 +13,10 @@ import type {
   Site,
 } from '@/lib/supabase/types';
 import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
+import {
+  BreakdownModal,
+  type BreakdownItem,
+} from '@/components/ui/breakdown-modal';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
@@ -29,6 +33,8 @@ interface HistoryClientProps {
   timezone: string;
   precision: number;
   isAdmin: boolean;
+  canTransact?: boolean;
+  onMakeIssue?: () => void;
 }
 
 export function HistoryClient({
@@ -41,11 +47,17 @@ export function HistoryClient({
   timezone,
   precision,
   isAdmin,
+  canTransact = false,
+  onMakeIssue,
 }: HistoryClientProps) {
   const router = useRouter();
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
   const [editedMap, setEditedMap] = useState<Record<string, IssueTransaction>>({});
   const [editingIssue, setEditingIssue] = useState<IssueTransaction | null>(null);
+  const [breakdown, setBreakdown] = useState<{
+    title: string;
+    items: BreakdownItem[];
+  } | null>(null);
 
   const issues = useMemo(
     () =>
@@ -276,6 +288,53 @@ export function HistoryClient({
     router.refresh();
   }
 
+  function openHistoryBreakdown(kind: 'issue' | 'return') {
+    const items: BreakdownItem[] = [];
+    for (const r of rows) {
+      if (r.status === 'reversed') continue;
+      const rawIssue = issues.find((i) => i.id === r.id);
+      if (kind === 'issue') {
+        items.push({
+          id: r.id,
+          createdAt: r.createdAt,
+          txNumber: r.txNumber,
+          kind: 'issue',
+          employeeName: r.employeeName,
+          siteName: rawIssue?.site_name || '—',
+          materialLabel: r.pipeLabel,
+          weightG: r.issuedWeightG,
+          lengthFt: r.issuedLengthFt,
+        });
+      } else {
+        const rets = returnsByIssue.get(r.id) || [];
+        for (const ret of rets) {
+          items.push({
+            id: ret.id,
+            createdAt: ret.created_at,
+            txNumber: ret.transaction_number,
+            kind: 'return',
+            employeeName: r.employeeName,
+            siteName: rawIssue?.site_name || '—',
+            materialLabel: r.pipeLabel,
+            weightG: Number(ret.returned_weight_g),
+            lengthFt: Number(ret.returned_length_ft),
+          });
+        }
+      }
+    }
+    items.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    setBreakdown({
+      title:
+        kind === 'issue'
+          ? 'Total Issued Breakdown'
+          : 'Total Returned Breakdown',
+      items,
+    });
+  }
+
   return (
     <div className="space-y-4">
       {toast && (
@@ -312,29 +371,41 @@ export function HistoryClient({
             </p>
           </CardContent>
         </Card>
-        <Card>
+        <Card
+          onClick={() => openHistoryBreakdown('issue')}
+          className="cursor-pointer hover:border-[#B85D32]/60 transition-colors"
+        >
           <CardContent className="p-3.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Total Issued
             </p>
-            <p className="font-mono text-sm font-bold text-slate-900 mt-0.5">
+            <p className="font-mono text-sm font-bold text-slate-900 mt-0.5 underline decoration-[#B85D32]/40 underline-offset-4">
               {formatLengthFt(summary.totalIssuedFt, precision)}
             </p>
             <p className="font-mono text-xs font-semibold text-slate-700">
               {formatWeightG(summary.totalIssuedG)}
             </p>
+            <p className="mt-1 text-[10px] text-[#B85D32] font-medium">
+              Click for breakdown →
+            </p>
           </CardContent>
         </Card>
-        <Card>
+        <Card
+          onClick={() => openHistoryBreakdown('return')}
+          className="cursor-pointer hover:border-emerald-500/60 transition-colors"
+        >
           <CardContent className="p-3.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Total Returned
             </p>
-            <p className="font-mono text-sm font-bold text-emerald-700 mt-0.5">
+            <p className="font-mono text-sm font-bold text-emerald-700 mt-0.5 underline decoration-emerald-500/40 underline-offset-4">
               {formatLengthFt(summary.totalReturnedFt, precision)}
             </p>
             <p className="font-mono text-xs font-semibold text-emerald-700/80">
               {formatWeightG(summary.totalReturnedG)}
+            </p>
+            <p className="mt-1 text-[10px] text-emerald-700 font-medium">
+              Click for breakdown →
             </p>
           </CardContent>
         </Card>
@@ -440,6 +511,21 @@ export function HistoryClient({
             </div>
 
             <div className="flex items-center gap-2">
+              {canTransact && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (onMakeIssue) {
+                      onMakeIssue();
+                    } else {
+                      router.push('/transactions?type=issue');
+                    }
+                  }}
+                >
+                  <ArrowUpRight className="h-4 w-4" />
+                  Make Issue Entry
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={handleExportCsv}>
                 <Download className="h-4 w-4" />
                 CSV
@@ -653,6 +739,14 @@ export function HistoryClient({
           </div>
         </div>
       )}
+      <BreakdownModal
+        open={Boolean(breakdown)}
+        title={breakdown?.title || ''}
+        items={breakdown?.items || []}
+        timezone={timezone}
+        precision={precision}
+        onClose={() => setBreakdown(null)}
+      />
     </div>
   );
 }

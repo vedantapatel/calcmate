@@ -29,6 +29,10 @@ import {
 } from '@/lib/actions/sites';
 import { reviewEmployeeReturnRequestAction } from '@/lib/actions/transactions';
 import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
+import {
+  BreakdownModal,
+  type BreakdownItem,
+} from '@/components/ui/breakdown-modal';
 import type {
   Employee,
   EmployeeReturnRequest,
@@ -91,6 +95,11 @@ export function SitesClient({
   const [closedModalOpen, setClosedModalOpen] = useState(false);
   const [closedSearch, setClosedSearch] = useState('');
   const [togglingSiteName, setTogglingSiteName] = useState<string | null>(null);
+  const [breakdown, setBreakdown] = useState<{
+    title: string;
+    subtitle?: string;
+    items: BreakdownItem[];
+  } | null>(null);
 
   const sites = useMemo(() => {
     const map = new Map<string, Site>();
@@ -540,6 +549,57 @@ export function SitesClient({
     router.refresh();
   }
 
+  function openSiteBreakdown(opts: {
+    title: string;
+    subtitle?: string;
+    kind: 'issue' | 'return' | 'all';
+    pipeId?: string;
+  }) {
+    const items: BreakdownItem[] = [];
+    for (const e of siteEntries) {
+      if (e.status === 'reversed') continue;
+      if (opts.pipeId && e.pipeId !== opts.pipeId) continue;
+      if (opts.kind === 'all' || opts.kind === 'issue') {
+        items.push({
+          id: e.id,
+          createdAt: e.createdAt,
+          txNumber: e.txNumber,
+          kind: 'issue',
+          employeeName: e.employeeName,
+          siteName: selectedSite,
+          materialLabel: e.pipeLabel,
+          weightG: e.issuedWeightG,
+          lengthFt: e.issuedLengthFt,
+        });
+      }
+      if (opts.kind === 'all' || opts.kind === 'return') {
+        const rets = returnsByIssue.get(e.id) || [];
+        for (const r of rets) {
+          items.push({
+            id: r.id,
+            createdAt: r.created_at,
+            txNumber: r.transaction_number,
+            kind: 'return',
+            employeeName: e.employeeName,
+            siteName: selectedSite,
+            materialLabel: e.pipeLabel,
+            weightG: Number(r.returned_weight_g),
+            lengthFt: Number(r.returned_length_ft),
+          });
+        }
+      }
+    }
+    items.sort(
+      (a, b) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+    setBreakdown({
+      title: opts.title,
+      subtitle: opts.subtitle,
+      items,
+    });
+  }
+
   const selectedSiteIsClosed = useMemo(
     () => closedSiteNames.some((s) => s.name === selectedSite),
     [closedSiteNames, selectedSite]
@@ -754,42 +814,75 @@ export function SitesClient({
                     </p>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card
+                  onClick={() =>
+                    openSiteBreakdown({
+                      title: `${selectedSite} — Total Issued Breakdown`,
+                      kind: 'issue',
+                    })
+                  }
+                  className="cursor-pointer hover:border-[#B85D32]/60 transition-colors"
+                >
                   <CardContent className="p-4">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Total Issued
                     </p>
-                    <p className="font-mono text-lg font-bold text-slate-900 mt-1">
+                    <p className="font-mono text-lg font-bold text-slate-900 mt-1 underline decoration-[#B85D32]/40 underline-offset-4">
                       {formatLengthFt(siteTotals.totalIssuedFt, precision)}
                     </p>
                     <p className="font-mono text-sm font-semibold text-slate-700">
                       {formatWeightG(siteTotals.totalIssuedG)}
                     </p>
+                    <p className="mt-1 text-[10px] text-[#B85D32] font-medium">
+                      Click for breakdown →
+                    </p>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card
+                  onClick={() =>
+                    openSiteBreakdown({
+                      title: `${selectedSite} — Total Returned Breakdown`,
+                      kind: 'return',
+                    })
+                  }
+                  className="cursor-pointer hover:border-emerald-500/60 transition-colors"
+                >
                   <CardContent className="p-4">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Total Returned
                     </p>
-                    <p className="font-mono text-lg font-bold text-emerald-700 mt-1">
+                    <p className="font-mono text-lg font-bold text-emerald-700 mt-1 underline decoration-emerald-500/40 underline-offset-4">
                       {formatLengthFt(siteTotals.totalReturnedFt, precision)}
                     </p>
                     <p className="font-mono text-sm font-semibold text-emerald-700/80">
                       {formatWeightG(siteTotals.totalReturnedG)}
                     </p>
+                    <p className="mt-1 text-[10px] text-emerald-700 font-medium">
+                      Click for breakdown →
+                    </p>
                   </CardContent>
                 </Card>
-                <Card>
+                <Card
+                  onClick={() =>
+                    openSiteBreakdown({
+                      title: `${selectedSite} — Net Used Breakdown`,
+                      kind: 'all',
+                    })
+                  }
+                  className="cursor-pointer hover:border-[#B85D32]/60 transition-colors"
+                >
                   <CardContent className="p-4">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       Net Used at Site
                     </p>
-                    <p className="font-mono text-lg font-bold text-[#9F4D27] mt-1">
+                    <p className="font-mono text-lg font-bold text-[#9F4D27] mt-1 underline decoration-[#B85D32]/40 underline-offset-4">
                       {formatLengthFt(siteTotals.netFt, precision)}
                     </p>
                     <p className="font-mono text-sm font-semibold text-[#9F4D27]/80">
                       {formatWeightG(siteTotals.netG)}
+                    </p>
+                    <p className="mt-1 text-[10px] text-[#B85D32] font-medium">
+                      Click for breakdown →
                     </p>
                   </CardContent>
                 </Card>
@@ -852,28 +945,64 @@ export function SitesClient({
                                   {m.materialType}
                                 </td>
                                 <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
-                                  <p className="font-semibold text-slate-900">
-                                    {formatLengthFt(m.issuedFt, precision)}
-                                  </p>
-                                  <p className="text-slate-600 font-medium">
-                                    {formatWeightG(m.issuedG)}
-                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openSiteBreakdown({
+                                        title: `${m.pipeLabel} — Issued (${selectedSite})`,
+                                        kind: 'issue',
+                                        pipeId: m.pipeId,
+                                      })
+                                    }
+                                    className="text-right cursor-pointer hover:underline text-slate-900"
+                                  >
+                                    <p className="font-semibold">
+                                      {formatLengthFt(m.issuedFt, precision)}
+                                    </p>
+                                    <p className="text-slate-600 font-medium">
+                                      {formatWeightG(m.issuedG)}
+                                    </p>
+                                  </button>
                                 </td>
                                 <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
-                                  <p className="font-semibold text-emerald-700">
-                                    {formatLengthFt(m.returnedFt, precision)}
-                                  </p>
-                                  <p className="text-emerald-700/80 font-medium">
-                                    {formatWeightG(m.returnedG)}
-                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openSiteBreakdown({
+                                        title: `${m.pipeLabel} — Returned (${selectedSite})`,
+                                        kind: 'return',
+                                        pipeId: m.pipeId,
+                                      })
+                                    }
+                                    className="text-right cursor-pointer hover:underline text-emerald-700"
+                                  >
+                                    <p className="font-semibold">
+                                      {formatLengthFt(m.returnedFt, precision)}
+                                    </p>
+                                    <p className="text-emerald-700/80 font-medium">
+                                      {formatWeightG(m.returnedG)}
+                                    </p>
+                                  </button>
                                 </td>
                                 <td className="px-4 py-2.5 text-right font-mono whitespace-nowrap">
-                                  <p className="font-semibold text-[#9F4D27]">
-                                    {formatLengthFt(netFt, precision)}
-                                  </p>
-                                  <p className="text-[#9F4D27]/80 font-medium">
-                                    {formatWeightG(netG)}
-                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openSiteBreakdown({
+                                        title: `${m.pipeLabel} — Net Used (${selectedSite})`,
+                                        kind: 'all',
+                                        pipeId: m.pipeId,
+                                      })
+                                    }
+                                    className="text-right cursor-pointer hover:underline text-[#9F4D27]"
+                                  >
+                                    <p className="font-semibold">
+                                      {formatLengthFt(netFt, precision)}
+                                    </p>
+                                    <p className="text-[#9F4D27]/80 font-medium">
+                                      {formatWeightG(netG)}
+                                    </p>
+                                  </button>
                                 </td>
                                 <td className="px-4 py-2.5 min-w-[180px]">
                                   <div className="grid grid-cols-2 gap-1.5">
@@ -1473,6 +1602,7 @@ export function SitesClient({
                   initialSiteName={selectedSite}
                   lockSiteName
                   onSuccess={() => router.refresh()}
+                  onMakeIssue={() => setDirectModal('issue')}
                 />
               )}
             </motion.div>
@@ -1629,6 +1759,15 @@ export function SitesClient({
           </div>
         )}
       </AnimatePresence>
+      <BreakdownModal
+        open={Boolean(breakdown)}
+        title={breakdown?.title || ''}
+        subtitle={breakdown?.subtitle}
+        items={breakdown?.items || []}
+        timezone={timezone}
+        precision={precision}
+        onClose={() => setBreakdown(null)}
+      />
     </div>
   );
 }

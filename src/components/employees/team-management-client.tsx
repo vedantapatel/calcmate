@@ -130,6 +130,8 @@ export function TeamManagementClient({
             <EmployeesClient
               initialEmployees={initialEmployees}
               canEdit={canEditEmployees}
+              isAdmin={isAdmin}
+              users={initialUsers}
             />
           </motion.div>
         )}
@@ -144,6 +146,7 @@ export function TeamManagementClient({
           >
             <UsersClient
               initialUsers={initialUsers}
+              initialEmployees={initialEmployees}
               currentUserId={currentUserId}
               organization={organization}
               hasServiceRoleKey={hasServiceRoleKey}

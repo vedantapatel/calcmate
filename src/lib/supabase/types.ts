@@ -49,6 +49,7 @@ export interface Employee {
   joining_date: string | null;
   status: RecordStatus;
   notes: string | null;
+  user_id?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;

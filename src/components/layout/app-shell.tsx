@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -47,27 +47,16 @@ interface AppShellProps {
   profile: UserProfile | null;
 }
 
-export function AppShell({ children, businessName, profile }: AppShellProps) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const [mobileOpen, setMobileOpen] = useState(false);
-
-  const visibleItems = NAV_ITEMS.filter((item) => {
-    if (!item.roles) return true;
-    if (!profile) return item.href === '/pipes';
-    return item.roles.includes(profile.role);
-  });
-
-  async function handleSignOut() {
-    if (isSupabaseConfigured()) {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    }
-    router.push('/login');
-    router.refresh();
-  }
-
-  const NavLinks = ({ onNavigate }: { onNavigate?: () => void }) => (
+function NavLinks({
+  visibleItems,
+  pathname,
+  onNavigate,
+}: {
+  visibleItems: NavItem[];
+  pathname: string;
+  onNavigate?: () => void;
+}) {
+  return (
     <nav className="flex-1 space-y-1 px-3 py-4 overflow-y-auto">
       {visibleItems.map((item) => {
         const isActive =
@@ -106,11 +95,77 @@ export function AppShell({ children, businessName, profile }: AppShellProps) {
       })}
     </nav>
   );
+}
+
+export function AppShell({ children, businessName, profile }: AppShellProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return 272;
+    try {
+      const saved = Number(window.localStorage.getItem('umiya_sidebar_width'));
+      if (saved >= 200 && saved <= 420) return saved;
+    } catch {
+      // ignore
+    }
+    return 272;
+  });
+  const isResizingRef = useRef(false);
+
+  useEffect(() => {
+    function onMouseMove(e: MouseEvent) {
+      if (!isResizingRef.current) return;
+      const next = Math.min(420, Math.max(200, e.clientX));
+      setSidebarWidth(next);
+    }
+    function onMouseUp() {
+      if (!isResizingRef.current) return;
+      isResizingRef.current = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    }
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('umiya_sidebar_width', String(sidebarWidth));
+    } catch {
+      // ignore
+    }
+  }, [sidebarWidth]);
+
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    if (!item.roles) return true;
+    if (!profile) return item.href === '/pipes';
+    return item.roles.includes(profile.role);
+  });
+
+  async function handleSignOut() {
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    }
+    router.push('/login');
+    router.refresh();
+  }
 
   return (
-    <div className="min-h-screen flex bg-[#FAF8F5] text-slate-900">
+    <div
+      className="min-h-screen flex bg-[#FAF8F5] text-slate-900"
+      style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
+    >
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-68 lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#E7E2DA] bg-white">
+      <aside
+        style={{ width: sidebarWidth }}
+        className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#E7E2DA] bg-white"
+      >
         <div className="flex items-center gap-3 px-5 py-5 border-b border-[#E7E2DA]">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B85D32] text-white shadow-sm">
             <Cylinder className="h-5 w-5" />
@@ -125,7 +180,7 @@ export function AppShell({ children, businessName, profile }: AppShellProps) {
           </div>
         </div>
 
-        <NavLinks />
+        <NavLinks visibleItems={visibleItems} pathname={pathname} />
 
         {profile && (
           <div className="border-t border-[#E7E2DA] p-4 bg-[#FAF8F5]/60 space-y-3">
@@ -152,10 +207,24 @@ export function AppShell({ children, businessName, profile }: AppShellProps) {
             </div>
           </div>
         )}
+
+        {/* Drag Handle to Resize Sidebar */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          title="Drag to resize sidebar"
+          onMouseDown={() => {
+            isResizingRef.current = true;
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+          }}
+          className="hidden lg:block absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-[#B85D32]/40 active:bg-[#B85D32]/60 transition-colors z-20"
+        />
       </aside>
 
       {/* Mobile Header + Drawer */}
-      <div className="flex-1 flex flex-col lg:pl-68 min-w-0">
+      <div className="flex-1 flex flex-col lg:pl-[var(--sidebar-w)] min-w-0">
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#E7E2DA] bg-white/90 backdrop-blur-md px-4 py-3 lg:hidden">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#B85D32] text-white shrink-0">
@@ -205,7 +274,11 @@ export function AppShell({ children, businessName, profile }: AppShellProps) {
                     <X className="h-5 w-5" />
                   </button>
                 </div>
-                <NavLinks onNavigate={() => setMobileOpen(false)} />
+                <NavLinks
+                  visibleItems={visibleItems}
+                  pathname={pathname}
+                  onNavigate={() => setMobileOpen(false)}
+                />
                 {profile && (
                   <div className="border-t border-[#E7E2DA] p-4 flex items-center justify-between">
                     <div className="min-w-0">

@@ -186,6 +186,7 @@ export function MaterialTransactionsClient({
               returnToleranceG={returnToleranceG}
               timezone={timezone}
               precision={precision}
+              onMakeIssue={() => setOperationType('issue')}
             />
           </motion.div>
         )}
@@ -208,6 +209,8 @@ export function MaterialTransactionsClient({
               timezone={timezone}
               precision={precision}
               isAdmin={isAdmin}
+              canTransact={canTransact}
+              onMakeIssue={() => setOperationType('issue')}
             />
           </motion.div>
         )}
