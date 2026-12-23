@@ -65,6 +65,27 @@ export function UsersClient({
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  type PendingPrivilegedAction =
+    | {
+        kind: 'role_change';
+        user: UserProfile;
+        nextRole: UserRole;
+        nextStatus: 'active' | 'inactive';
+      }
+    | {
+        kind: 'create_user';
+        email: string;
+        password: string;
+        display_name: string;
+        role: UserRole;
+        employee_id?: string;
+      };
+
+  const [pendingAction, setPendingAction] = useState<PendingPrivilegedAction | null>(null);
+  const [orgPassInput, setOrgPassInput] = useState('');
+  const [orgPassError, setOrgPassError] = useState<string | null>(null);
+  const [orgPassSubmitting, setOrgPassSubmitting] = useState(false);
+
   async function handleUpdateJoinPassword(e: React.FormEvent) {
     e.preventDefault();
     setJoinSaving(true);
@@ -80,29 +101,29 @@ export function UsersClient({
     setToast('Organisation joining password updated successfully.');
   }
 
-  async function handleCreateUser(e: React.FormEvent) {
-    e.preventDefault();
+  async function submitCreateUser(
+    payload: {
+      email: string;
+      password: string;
+      display_name: string;
+      role: UserRole;
+      employee_id?: string;
+      org_password?: string;
+    }
+  ): Promise<{ ok: boolean; error?: string }> {
     setSaving(true);
     setError(null);
     setToast(null);
-    const selectedEmpId = createEmployeeId;
-    const res = await createUserAccountAction({
-      email,
-      password,
-      display_name: displayName,
-      role,
-      employee_id: selectedEmpId || undefined,
-    });
+    const res = await createUserAccountAction(payload);
     setSaving(false);
     if (!res.ok) {
-      setError(res.error);
-      return;
+      return { ok: false, error: res.error };
     }
     setUsers((prev) => [...prev.filter((u) => u.id !== res.data.id), res.data]);
-    if (selectedEmpId) {
+    if (payload.employee_id) {
       setEmployees((prev) =>
         prev.map((emp) =>
-          emp.id === selectedEmpId ? { ...emp, user_id: res.data.id } : emp
+          emp.id === payload.employee_id ? { ...emp, user_id: res.data.id } : emp
         )
       );
     }
@@ -112,6 +133,34 @@ export function UsersClient({
     setDisplayName('');
     setCreateEmployeeId('');
     router.refresh();
+    return { ok: true };
+  }
+
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (role === 'operator' || role === 'admin') {
+      setOrgPassInput('');
+      setOrgPassError(null);
+      setPendingAction({
+        kind: 'create_user',
+        email,
+        password,
+        display_name: displayName,
+        role,
+        employee_id: createEmployeeId || undefined,
+      });
+      return;
+    }
+    const result = await submitCreateUser({
+      email,
+      password,
+      display_name: displayName,
+      role,
+      employee_id: createEmployeeId || undefined,
+    });
+    if (!result.ok && result.error) {
+      setError(result.error);
+    }
   }
 
   async function handleMatchEmployee(userId: string, employeeId: string) {
@@ -140,6 +189,17 @@ export function UsersClient({
     nextRole: UserRole,
     nextStatus: 'active' | 'inactive'
   ) {
+    if (nextRole !== u.role && (nextRole === 'operator' || nextRole === 'admin')) {
+      setOrgPassInput('');
+      setOrgPassError(null);
+      setPendingAction({
+        kind: 'role_change',
+        user: u,
+        nextRole,
+        nextStatus,
+      });
+      return;
+    }
     const res = await updateUserProfileAction(u.id, nextRole, nextStatus, u.display_name);
     if (!res.ok) {
       setError(res.error);
@@ -147,6 +207,56 @@ export function UsersClient({
     }
     setUsers((prev) => prev.map((item) => (item.id === u.id ? res.data : item)));
     setToast(`Updated ${u.display_name}`);
+  }
+
+  async function handleConfirmOrgPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pendingAction) return;
+    if (!orgPassInput.trim()) {
+      setOrgPassError('Organisation password is required.');
+      return;
+    }
+
+    setOrgPassSubmitting(true);
+    setOrgPassError(null);
+
+    if (pendingAction.kind === 'role_change') {
+      const { user, nextRole, nextStatus } = pendingAction;
+      const res = await updateUserProfileAction(
+        user.id,
+        nextRole,
+        nextStatus,
+        user.display_name,
+        orgPassInput
+      );
+      setOrgPassSubmitting(false);
+      if (!res.ok) {
+        setOrgPassError(res.error);
+        return;
+      }
+      setUsers((prev) => prev.map((item) => (item.id === user.id ? res.data : item)));
+      setToast(`Updated ${user.display_name} to ${nextRole}.`);
+      setPendingAction(null);
+      setOrgPassInput('');
+      router.refresh();
+      return;
+    }
+
+    const result = await submitCreateUser({
+      email: pendingAction.email,
+      password: pendingAction.password,
+      display_name: pendingAction.display_name,
+      role: pendingAction.role,
+      employee_id: pendingAction.employee_id,
+      org_password: orgPassInput,
+    });
+    setOrgPassSubmitting(false);
+    if (!result.ok) {
+      setOrgPassError(result.error || 'Failed to create user.');
+      return;
+    }
+    setPendingAction(null);
+    setOrgPassInput('');
   }
 
   function copyOrgCode() {
@@ -391,6 +501,68 @@ export function UsersClient({
           )}
         </CardContent>
       </Card>
+
+      {pendingAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDF3ED] text-[#B85D32] border border-[#F2D5C4] shrink-0">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Organisation Password Required
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  {pendingAction.kind === 'role_change'
+                    ? `Enter your Organisation Password to assign the "${pendingAction.nextRole}" role to ${pendingAction.user.display_name}.`
+                    : `Enter your Organisation Password to create "${pendingAction.display_name}" with the "${pendingAction.role}" role.`}
+                </p>
+              </div>
+            </div>
+
+            {orgPassError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{orgPassError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmOrgPassword} className="space-y-4">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  Organisation Password *
+                </label>
+                <Input
+                  type="password"
+                  required
+                  autoFocus
+                  placeholder="Enter organisation password..."
+                  value={orgPassInput}
+                  onChange={(e) => setOrgPassInput(e.target.value)}
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={orgPassSubmitting}
+                  onClick={() => {
+                    setPendingAction(null);
+                    setOrgPassInput('');
+                    setOrgPassError(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={orgPassSubmitting}>
+                  {orgPassSubmitting ? 'Verifying...' : 'Confirm & Apply'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -93,11 +93,14 @@ export async function updateAppSettingsAction(
   }
 }
 
+const PRIVILEGED_ROLES: ReadonlySet<UserRole> = new Set(['admin', 'operator']);
+
 export async function updateUserProfileAction(
   targetUserId: string,
   role: UserRole,
   status: 'active' | 'inactive',
-  displayName: string
+  displayName: string,
+  orgPassword?: string
 ): Promise<ActionResult<UserProfile>> {
   try {
     const ctx = await assertServerRole(['admin']);
@@ -115,6 +118,21 @@ export async function updateUserProfileAction(
 
     if (!before) {
       return { ok: false, error: 'User profile not found in your organisation.' };
+    }
+
+    if (role !== before.role && PRIVILEGED_ROLES.has(role)) {
+      if (!orgPassword || orgPassword.trim().length === 0) {
+        return {
+          ok: false,
+          error: `Organisation password is required to assign the ${role} role.`,
+        };
+      }
+      const { error: verifyError } = await supabase.rpc('verify_organisation_password', {
+        p_org_password: orgPassword,
+      });
+      if (verifyError) {
+        return { ok: false, error: verifyError.message || 'Invalid organisation password.' };
+      }
     }
 
     const { data, error } = await supabase
@@ -185,6 +203,7 @@ export async function createUserAccountAction(payload: {
   display_name: string;
   role: UserRole;
   employee_id?: string;
+  org_password?: string;
 }): Promise<ActionResult<UserProfile>> {
   try {
     const ctx = await assertServerRole(['admin']);
@@ -201,6 +220,21 @@ export async function createUserAccountAction(payload: {
     let createdUserId: string | null = null;
     let createdEmail = payload.email.trim();
     const supabase = await createClient();
+
+    if (PRIVILEGED_ROLES.has(payload.role)) {
+      if (!payload.org_password || payload.org_password.trim().length === 0) {
+        return {
+          ok: false,
+          error: `Organisation password is required to create an ${payload.role} account.`,
+        };
+      }
+      const { error: verifyError } = await supabase.rpc('verify_organisation_password', {
+        p_org_password: payload.org_password,
+      });
+      if (verifyError) {
+        return { ok: false, error: verifyError.message || 'Invalid organisation password.' };
+      }
+    }
 
     if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
       const adminClient = createAdminClient();
