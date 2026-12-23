@@ -365,6 +365,12 @@ export async function createReturnTransactionAction(
         .single<ReturnTransaction>();
       if (updatedRet) ret = updatedRet;
     }
+
+    // Save explicit pending/complete choice on the parent issue entry
+    await supabase
+      .from('issue_transactions')
+      .update({ is_completed: input.mark_completed })
+      .eq('id', input.issue_transaction_id);
     revalidatePath('/');
     revalidatePath('/sites');
     revalidatePath('/transactions');
@@ -983,6 +989,53 @@ export async function updateIssueEntryAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to update entry',
+    };
+  }
+}
+
+export async function toggleIssueCompletionAction(
+  issueId: string,
+  markCompleted: boolean
+): Promise<ActionResult<IssueTransaction>> {
+  try {
+    const ctx = await assertServerRole(['admin', 'operator']);
+    const supabase = await createClient();
+
+    const { data, error } = await supabase
+      .from('issue_transactions')
+      .update({ is_completed: markCompleted })
+      .eq('id', issueId)
+      .select()
+      .single<IssueTransaction>();
+
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: markCompleted
+        ? 'issue_entry.marked_completed'
+        : 'issue_entry.marked_pending',
+      entity_type: 'issue_transaction',
+      entity_id: issueId,
+      after_values: { is_completed: markCompleted },
+      organization_id: ctx.profile.organization_id,
+    });
+
+    revalidatePath('/');
+    revalidatePath('/sites');
+    revalidatePath('/transactions');
+    revalidatePath('/history');
+    revalidatePath('/employees');
+    revalidatePath(`/employees/${data.employee_id}`);
+    revalidatePath('/audit-logs');
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update entry status',
     };
   }
 }

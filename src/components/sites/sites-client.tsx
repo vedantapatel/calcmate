@@ -27,7 +27,10 @@ import {
   deleteSiteEntryAction,
   toggleSiteStatusAction,
 } from '@/lib/actions/sites';
-import { reviewEmployeeReturnRequestAction } from '@/lib/actions/transactions';
+import {
+  reviewEmployeeReturnRequestAction,
+  toggleIssueCompletionAction,
+} from '@/lib/actions/transactions';
 import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
 import {
   BreakdownModal,
@@ -95,6 +98,13 @@ export function SitesClient({
   const [closedModalOpen, setClosedModalOpen] = useState(false);
   const [closedSearch, setClosedSearch] = useState('');
   const [togglingSiteName, setTogglingSiteName] = useState<string | null>(null);
+  const [completionTarget, setCompletionTarget] = useState<{
+    id: string;
+    txNumber: string;
+    nextCompleted: boolean;
+  } | null>(null);
+  const [completionSaving, setCompletionSaving] = useState(false);
+  const [completionError, setCompletionError] = useState<string | null>(null);
   const [breakdown, setBreakdown] = useState<{
     title: string;
     subtitle?: string;
@@ -246,6 +256,24 @@ export function SitesClient({
     router.refresh();
   }
 
+  async function handleConfirmCompletionToggle() {
+    if (!completionTarget) return;
+    setCompletionSaving(true);
+    setCompletionError(null);
+    const res = await toggleIssueCompletionAction(
+      completionTarget.id,
+      completionTarget.nextCompleted
+    );
+    setCompletionSaving(false);
+    if (!res.ok) {
+      setCompletionError(res.error);
+      return;
+    }
+    setEditedIssueMap((prev) => ({ ...prev, [res.data.id]: res.data }));
+    setCompletionTarget(null);
+    router.refresh();
+  }
+
   const pipeTypeMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const p of pipes) {
@@ -367,9 +395,13 @@ export function SitesClient({
         const entryStatus: 'pending' | 'complete' | 'reversed' =
           i.status === 'reversed'
             ? 'reversed'
-            : returnCount === 0
-              ? 'pending'
-              : 'complete';
+            : i.is_completed === true
+              ? 'complete'
+              : i.is_completed === false
+                ? 'pending'
+                : returnCount === 0
+                  ? 'pending'
+                  : 'complete';
 
         return {
           id: i.id,
@@ -1280,6 +1312,37 @@ export function SitesClient({
                               <td className="px-4 py-3">
                                 {row.entryStatus === 'reversed' ? (
                                   <Badge variant="danger">Reversed</Badge>
+                                ) : canTransact || isAdmin ? (
+                                  <button
+                                    type="button"
+                                    title={
+                                      row.entryStatus === 'pending'
+                                        ? 'Click to mark Complete'
+                                        : 'Click to mark Pending'
+                                    }
+                                    onClick={() => {
+                                      setCompletionError(null);
+                                      setCompletionTarget({
+                                        id: row.id,
+                                        txNumber: row.txNumber,
+                                        nextCompleted: row.entryStatus === 'pending',
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1.5 cursor-pointer group"
+                                  >
+                                    <Badge
+                                      variant={
+                                        row.entryStatus === 'pending'
+                                          ? 'warning'
+                                          : 'success'
+                                      }
+                                      className="group-hover:ring-2 group-hover:ring-[#B85D32]/40 transition-all"
+                                    >
+                                      {row.entryStatus === 'pending'
+                                        ? 'Pending'
+                                        : 'Complete'}
+                                    </Badge>
+                                  </button>
                                 ) : row.entryStatus === 'pending' ? (
                                   <Badge variant="warning">Pending</Badge>
                                 ) : (
@@ -1759,6 +1822,75 @@ export function SitesClient({
           </div>
         )}
       </AnimatePresence>
+      {/* Completion Status Confirmation Modal */}
+      <AnimatePresence>
+        {completionTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !completionSaving && setCompletionTarget(null)}
+              className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+                <h2 className="text-lg font-bold text-slate-900">
+                  {completionTarget.nextCompleted
+                    ? 'Mark Entry as Complete?'
+                    : 'Mark Entry as Pending?'}
+                </h2>
+                <button
+                  type="button"
+                  disabled={completionSaving}
+                  onClick={() => setCompletionTarget(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {completionTarget.nextCompleted
+                  ? `Confirm marking entry "${completionTarget.txNumber}" as Complete? Completed entries will be hidden from the Return selection dropdown.`
+                  : `Confirm marking entry "${completionTarget.txNumber}" as Pending? If balance remains, it will be available for further returns.`}
+              </p>
+              {completionError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{completionError}</span>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={completionSaving}
+                  onClick={() => setCompletionTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  disabled={completionSaving}
+                  onClick={handleConfirmCompletionToggle}
+                >
+                  {completionSaving
+                    ? 'Updating...'
+                    : completionTarget.nextCompleted
+                      ? 'Confirm Complete'
+                      : 'Confirm Pending'}
+                </Button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       <BreakdownModal
         open={Boolean(breakdown)}
         title={breakdown?.title || ''}

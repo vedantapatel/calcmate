@@ -52,7 +52,9 @@ export function ReturnClient({
   const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [markCompleted, setMarkCompleted] = useState(true);
   const [localReturnedG, setLocalReturnedG] = useState<Record<string, number>>({});
+  const [localCompletedIds, setLocalCompletedIds] = useState<Set<string>>(new Set());
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +62,7 @@ export function ReturnClient({
 
   const effectiveOpenIssues = useMemo(() => {
     return openIssues
+      .filter((i) => i.is_completed !== true && !localCompletedIds.has(i.id))
       .map((i) => {
         const extraG = localReturnedG[i.id] || 0;
         const remG = Math.max(0, Number(i.remaining_weight_g) - extraG);
@@ -72,7 +75,7 @@ export function ReturnClient({
         };
       })
       .filter((i) => Number(i.remaining_weight_g) > 0.01);
-  }, [openIssues, localReturnedG]);
+  }, [openIssues, localReturnedG, localCompletedIds]);
 
   const siteOptions = useMemo(() => {
     const set = new Set<string>();
@@ -223,6 +226,7 @@ export function ReturnClient({
       input_mode: primaryInput,
       length_ft: returnedLengthFt,
       returned_weight: returnedWeight,
+      mark_completed: markCompleted,
       notes,
       idempotency_key: idempotencyKey,
     });
@@ -237,6 +241,9 @@ export function ReturnClient({
       ...prev,
       [issueId]: (prev[issueId] || 0) + Number(res.data.returned_weight_g),
     }));
+    if (markCompleted) {
+      setLocalCompletedIds((prev) => new Set(prev).add(issueId));
+    }
     setReceipt(res.data);
     onSuccess?.();
     router.refresh();
@@ -483,6 +490,36 @@ export function ReturnClient({
                   className="font-mono font-semibold"
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">
+              Entry Status After Return
+            </label>
+            <div className="grid grid-cols-2 rounded-xl bg-[#F3EFE9] p-1 border border-[#E7E2DA]">
+              <button
+                type="button"
+                onClick={() => setMarkCompleted(true)}
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  markCompleted
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Mark Complete
+              </button>
+              <button
+                type="button"
+                onClick={() => setMarkCompleted(false)}
+                className={`rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  !markCompleted
+                    ? 'bg-white text-amber-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Keep Pending
+              </button>
             </div>
           </div>
 

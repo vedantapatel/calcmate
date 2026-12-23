@@ -168,6 +168,7 @@ export const returnTransactionSchema = z.object({
   input_mode: z.enum(['weight', 'length']).default('weight'),
   length_ft: z.string().trim().optional().or(z.literal('')),
   returned_weight: z.string().trim().min(1, 'Returned weight is required'),
+  mark_completed: z.boolean().default(true),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
   idempotency_key: z.string().uuid('Invalid idempotency key'),
 });

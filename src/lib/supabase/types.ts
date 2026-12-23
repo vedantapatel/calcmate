@@ -150,6 +150,7 @@ export interface IssueTransaction {
   job_reference: string | null;
   notes: string | null;
   status: TransactionStatus;
+  is_completed?: boolean | null;
   reversal_reason: string | null;
   reversed_by: string | null;
   reversed_at: string | null;
@@ -169,6 +170,7 @@ export interface ReturnTransaction {
   grams_per_foot_snapshot: string;
   notes: string | null;
   status: TransactionStatus;
+  is_completed?: boolean | null;
   reversal_reason: string | null;
   reversed_by: string | null;
   reversed_at: string | null;

@@ -4,7 +4,10 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowUpRight, Download, Printer, Search, X, AlertCircle, CheckCircle2, Edit3 } from 'lucide-react';
-import { deleteIssueEntryAction } from '@/lib/actions/transactions';
+import {
+  deleteIssueEntryAction,
+  toggleIssueCompletionAction,
+} from '@/lib/actions/transactions';
 import type {
   Employee,
   IssueTransaction,
@@ -54,6 +57,13 @@ export function HistoryClient({
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
   const [editedMap, setEditedMap] = useState<Record<string, IssueTransaction>>({});
   const [editingIssue, setEditingIssue] = useState<IssueTransaction | null>(null);
+  const [completionTarget, setCompletionTarget] = useState<{
+    id: string;
+    txNumber: string;
+    nextCompleted: boolean;
+  } | null>(null);
+  const [completionSaving, setCompletionSaving] = useState(false);
+  const [completionError, setCompletionError] = useState<string | null>(null);
   const [breakdown, setBreakdown] = useState<{
     title: string;
     items: BreakdownItem[];
@@ -151,9 +161,13 @@ export function HistoryClient({
         const entryStatus: 'pending' | 'returned' | 'reversed' =
           i.status === 'reversed'
             ? 'reversed'
-            : returnCount === 0
-              ? 'pending'
-              : 'returned';
+            : i.is_completed === true
+              ? 'returned'
+              : i.is_completed === false
+                ? 'pending'
+                : returnCount === 0
+                  ? 'pending'
+                  : 'returned';
 
         return {
           id: i.id,
@@ -285,6 +299,29 @@ export function HistoryClient({
     setDeletedIds((prev) => new Set(prev).add(deletingTarget.id));
     setToast(`Deleted entry ${deletingTarget.txNumber}.`);
     setDeletingTarget(null);
+    router.refresh();
+  }
+
+  async function handleConfirmCompletionToggle() {
+    if (!completionTarget) return;
+    setCompletionSaving(true);
+    setCompletionError(null);
+    const res = await toggleIssueCompletionAction(
+      completionTarget.id,
+      completionTarget.nextCompleted
+    );
+    setCompletionSaving(false);
+    if (!res.ok) {
+      setCompletionError(res.error);
+      return;
+    }
+    setEditedMap((prev) => ({ ...prev, [res.data.id]: res.data }));
+    setToast(
+      `Entry ${completionTarget.txNumber} marked as ${
+        completionTarget.nextCompleted ? 'Complete' : 'Pending'
+      }.`
+    );
+    setCompletionTarget(null);
     router.refresh();
   }
 
@@ -599,10 +636,41 @@ export function HistoryClient({
                       <td className="px-4 py-3">
                         {row.entryStatus === 'reversed' ? (
                           <Badge variant="danger">Reversed</Badge>
+                        ) : canTransact || isAdmin ? (
+                          <button
+                            type="button"
+                            title={
+                              row.entryStatus === 'pending'
+                                ? 'Click to mark Complete'
+                                : 'Click to mark Pending'
+                            }
+                            onClick={() => {
+                              setCompletionError(null);
+                              setCompletionTarget({
+                                id: row.id,
+                                txNumber: row.txNumber,
+                                nextCompleted: row.entryStatus === 'pending',
+                              });
+                            }}
+                            className="inline-flex items-center cursor-pointer group"
+                          >
+                            <Badge
+                              variant={
+                                row.entryStatus === 'pending'
+                                  ? 'warning'
+                                  : 'success'
+                              }
+                              className="group-hover:ring-2 group-hover:ring-[#B85D32]/40 transition-all"
+                            >
+                              {row.entryStatus === 'pending'
+                                ? 'Pending'
+                                : 'Complete'}
+                            </Badge>
+                          </button>
                         ) : row.entryStatus === 'pending' ? (
                           <Badge variant="warning">Pending</Badge>
                         ) : (
-                          <Badge variant="success">Returned</Badge>
+                          <Badge variant="success">Complete</Badge>
                         )}
                       </td>
                       {isAdmin && (
@@ -739,6 +807,64 @@ export function HistoryClient({
           </div>
         </div>
       )}
+      {completionTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+            onClick={() => !completionSaving && setCompletionTarget(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E7E2DA]">
+              <h2 className="text-lg font-bold text-slate-900">
+                {completionTarget.nextCompleted
+                  ? 'Mark Entry as Complete?'
+                  : 'Mark Entry as Pending?'}
+              </h2>
+              <button
+                type="button"
+                disabled={completionSaving}
+                onClick={() => setCompletionTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-[#F3EFE9] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {completionTarget.nextCompleted
+                ? `Confirm marking entry "${completionTarget.txNumber}" as Complete?`
+                : `Confirm marking entry "${completionTarget.txNumber}" as Pending?`}
+            </p>
+            {completionError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{completionError}</span>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={completionSaving}
+                onClick={() => setCompletionTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={completionSaving}
+                onClick={handleConfirmCompletionToggle}
+              >
+                {completionSaving
+                  ? 'Updating...'
+                  : completionTarget.nextCompleted
+                    ? 'Confirm Complete'
+                    : 'Confirm Pending'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <BreakdownModal
         open={Boolean(breakdown)}
         title={breakdown?.title || ''}
