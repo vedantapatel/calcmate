@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { UserPlus, CheckCircle2, AlertCircle, KeyRound, Building2, Copy } from 'lucide-react';
 import {
   createUserAccountAction,
@@ -26,6 +27,7 @@ export function UsersClient({
   organization: Organization | null;
   hasServiceRoleKey: boolean;
 }) {
+  const router = useRouter();
   const [users, setUsers] = useState(initialUsers);
   const [employees, setEmployees] = useState(initialEmployees);
   const [email, setEmail] = useState('');
@@ -82,24 +84,34 @@ export function UsersClient({
     e.preventDefault();
     setSaving(true);
     setError(null);
+    setToast(null);
+    const selectedEmpId = createEmployeeId;
     const res = await createUserAccountAction({
       email,
       password,
       display_name: displayName,
       role,
-      employee_id: createEmployeeId || undefined,
+      employee_id: selectedEmpId || undefined,
     });
     setSaving(false);
     if (!res.ok) {
       setError(res.error);
       return;
     }
-    setToast(`Created user ${email}. Refreshing list...`);
+    setUsers((prev) => [...prev.filter((u) => u.id !== res.data.id), res.data]);
+    if (selectedEmpId) {
+      setEmployees((prev) =>
+        prev.map((emp) =>
+          emp.id === selectedEmpId ? { ...emp, user_id: res.data.id } : emp
+        )
+      );
+    }
+    setToast(`Created user ${res.data.email}.`);
     setEmail('');
     setPassword('');
     setDisplayName('');
     setCreateEmployeeId('');
-    window.location.reload();
+    router.refresh();
   }
 
   async function handleMatchEmployee(userId: string, employeeId: string) {

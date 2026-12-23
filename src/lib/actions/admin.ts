@@ -185,9 +185,12 @@ export async function createUserAccountAction(payload: {
   display_name: string;
   role: UserRole;
   employee_id?: string;
-}): Promise<ActionResult<{ id: string }>> {
+}): Promise<ActionResult<UserProfile>> {
   try {
     const ctx = await assertServerRole(['admin']);
+    if (!ctx.profile.organization_id) {
+      return { ok: false, error: 'Organisation not found for your account.' };
+    }
     if (!payload.email || !payload.password || payload.password.length < 8) {
       return {
         ok: false,
@@ -243,28 +246,50 @@ export async function createUserAccountAction(payload: {
           error: signUpError?.message || 'Failed to create user',
         };
       }
+      if (signUpData.user.identities && signUpData.user.identities.length === 0) {
+        return {
+          ok: false,
+          error: 'An account with this email already exists.',
+        };
+      }
       createdUserId = signUpData.user.id;
       createdEmail = signUpData.user.email || createdEmail;
     }
 
-    // Ensure user_profiles row has the admin's organisation & selected role
-    if (createdUserId) {
-      await supabase
-        .from('user_profiles')
-        .update({
-          organization_id: ctx.profile.organization_id,
-          role: payload.role,
-          display_name: payload.display_name.trim(),
-          status: 'active',
-        })
-        .eq('id', createdUserId);
+    if (!createdUserId) {
+      return { ok: false, error: 'Failed to resolve created user ID.' };
+    }
 
-      if (payload.employee_id) {
-        await supabase
-          .from('employees')
-          .update({ user_id: createdUserId })
-          .eq('id', payload.employee_id)
-          .eq('organization_id', ctx.profile.organization_id || '');
+    // Assign organisation, role, and display_name via SECURITY DEFINER RPC
+    // so RLS does not silently block updating a newly created profile with NULL org_id
+    const { data: assignedProfile, error: assignError } = await supabase.rpc(
+      'admin_assign_user_profile',
+      {
+        p_user_id: createdUserId,
+        p_role: payload.role,
+        p_display_name: payload.display_name.trim(),
+      }
+    );
+
+    if (assignError || !assignedProfile) {
+      return {
+        ok: false,
+        error: assignError?.message || 'User created, but failed to assign organisation profile.',
+      };
+    }
+
+    if (payload.employee_id) {
+      const { error: linkError } = await supabase
+        .from('employees')
+        .update({ user_id: createdUserId })
+        .eq('id', payload.employee_id)
+        .eq('organization_id', ctx.profile.organization_id);
+
+      if (linkError) {
+        return {
+          ok: false,
+          error: `User created, but failed to match employee: ${linkError.message}`,
+        };
       }
     }
 
@@ -273,7 +298,7 @@ export async function createUserAccountAction(payload: {
       actor_name: ctx.profile.display_name,
       action: 'user.created',
       entity_type: 'user_profile',
-      entity_id: createdUserId || createdEmail,
+      entity_id: createdUserId,
       after_values: {
         email: createdEmail,
         display_name: payload.display_name,
@@ -285,7 +310,7 @@ export async function createUserAccountAction(payload: {
 
     revalidatePath('/employees');
     revalidatePath('/users');
-    return { ok: true, data: { id: createdUserId || '' } };
+    return { ok: true, data: assignedProfile as UserProfile };
   } catch (err) {
     return {
       ok: false,
