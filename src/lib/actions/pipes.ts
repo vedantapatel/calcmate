@@ -44,6 +44,9 @@ export async function createPipeSpecificationAction(
         material_grade: parsed.data.material_grade || null,
         status: parsed.data.status,
         notes: parsed.data.notes || null,
+        assigned_at: parsed.data.assigned_at
+          ? new Date(parsed.data.assigned_at).toISOString()
+          : new Date().toISOString(),
         created_by: ctx.userId,
         organization_id: ctx.profile.organization_id,
       })
@@ -114,6 +117,9 @@ export async function updatePipeSpecificationAction(
         material_grade: parsed.data.material_grade || null,
         status: parsed.data.status,
         notes: parsed.data.notes || null,
+        ...(parsed.data.assigned_at
+          ? { assigned_at: new Date(parsed.data.assigned_at).toISOString() }
+          : {}),
       })
       .eq('id', id)
       .select()
@@ -256,6 +262,9 @@ export async function createMaterialRollAction(
         roll_name: parsed.data.roll_name,
         initial_weight_g: parsed.data.initial_weight_g || null,
         initial_length_ft: parsed.data.initial_length_ft || null,
+        assigned_at: parsed.data.assigned_at
+          ? new Date(parsed.data.assigned_at).toISOString()
+          : new Date().toISOString(),
         created_by: ctx.userId,
       })
       .select()
@@ -301,6 +310,9 @@ export async function updateMaterialRollAction(
         roll_name: parsed.data.roll_name,
         initial_weight_g: parsed.data.initial_weight_g || null,
         initial_length_ft: parsed.data.initial_length_ft || null,
+        ...(parsed.data.assigned_at
+          ? { assigned_at: new Date(parsed.data.assigned_at).toISOString() }
+          : {}),
       })
       .eq('id', rollId)
       .select()

@@ -76,6 +76,7 @@ export function PipesClient({
   const [grade, setGrade] = useState('');
   const [pipeStatus, setPipeStatus] = useState<'active' | 'inactive'>('active');
   const [pipeNotes, setPipeNotes] = useState('');
+  const [pipeAssignedAt, setPipeAssignedAt] = useState('');
   const [pipeSaving, setPipeSaving] = useState(false);
   const [pipeError, setPipeError] = useState<string | null>(null);
 
@@ -96,6 +97,7 @@ export function PipesClient({
   const [rollName, setRollName] = useState('');
   const [rollInitWeightG, setRollInitWeightG] = useState('');
   const [rollInitLengthFt, setRollInitLengthFt] = useState('');
+  const [rollAssignedAt, setRollAssignedAt] = useState('');
   const [rollSaving, setRollSaving] = useState(false);
   const [rollError, setRollError] = useState<string | null>(null);
   const [deletingRollId, setDeletingRollId] = useState<string | null>(null);
@@ -173,6 +175,7 @@ export function PipesClient({
     setGrade('');
     setPipeStatus('active');
     setPipeNotes('');
+    setPipeAssignedAt(new Date().toISOString().slice(0, 10));
     setPipeError(null);
     setPipeModalOpen(true);
   }
@@ -190,6 +193,7 @@ export function PipesClient({
     setGrade(pipe.material_grade || '');
     setPipeStatus(pipe.status);
     setPipeNotes(pipe.notes || '');
+    setPipeAssignedAt((pipe.assigned_at || pipe.created_at || new Date().toISOString()).slice(0, 10));
     setPipeError(null);
     setPipeModalOpen(true);
   }
@@ -253,6 +257,7 @@ export function PipesClient({
       material_grade: grade,
       status: pipeStatus,
       notes: pipeNotes,
+      assigned_at: pipeAssignedAt || undefined,
     };
 
     const res = editingPipe
@@ -348,6 +353,7 @@ export function PipesClient({
     setRollName('');
     setRollInitWeightG('');
     setRollInitLengthFt('');
+    setRollAssignedAt(new Date().toISOString().slice(0, 10));
     setRollError(null);
   }
 
@@ -364,6 +370,7 @@ export function PipesClient({
     setRollInitLengthFt(
       roll.initial_length_ft ? String(Number(roll.initial_length_ft)) : ''
     );
+    setRollAssignedAt((roll.assigned_at || roll.created_at || new Date().toISOString()).slice(0, 10));
     setRollError(null);
   }
 
@@ -420,6 +427,7 @@ export function PipesClient({
       roll_name: rollName,
       initial_weight_g: rollInitWeightG,
       initial_length_ft: rollInitLengthFt,
+      assigned_at: rollAssignedAt || undefined,
     };
 
     if (editingRoll) {
@@ -750,6 +758,9 @@ export function PipesClient({
                     ) : (
                       <Badge variant="danger">Uncalibrated</Badge>
                     )}
+                    <Badge variant="default" className="text-[11px] font-mono">
+                      Assigned: {new Date(pipe.assigned_at || pipe.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    </Badge>
                     <Button variant="outline" size="sm" onClick={() => openEditPipe(pipe)}>
                       <Edit3 className="h-3.5 w-3.5" />
                       Edit
@@ -892,7 +903,10 @@ export function PipesClient({
                             {(pipe.rolls || []).map((roll) => (
                               <tr key={roll.id} className="hover:bg-[#FAF8F5]/60">
                                 <td className="px-4 py-2.5 font-semibold text-slate-900">
-                                  {roll.roll_name}
+                                  <p>{roll.roll_name}</p>
+                                  <p className="text-[10px] font-normal text-slate-400">
+                                    Assigned: {new Date(roll.assigned_at || roll.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                                  </p>
                                 </td>
                                 <td className="px-4 py-2.5">
                                   <Badge
@@ -1146,9 +1160,19 @@ export function PipesClient({
                     />
                   </div>
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold">Notes</label>
-                  <Textarea value={pipeNotes} onChange={(e) => setPipeNotes(e.target.value)} />
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Assign Date</label>
+                    <Input
+                      type="date"
+                      value={pipeAssignedAt}
+                      onChange={(e) => setPipeAssignedAt(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold">Notes</label>
+                    <Textarea value={pipeNotes} onChange={(e) => setPipeNotes(e.target.value)} />
+                  </div>
                 </div>
                 {pipeError && (
                   <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 flex items-center gap-2">
@@ -1401,6 +1425,15 @@ export function PipesClient({
                       className="font-mono font-semibold"
                     />
                   </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold">Assign Date</label>
+                  <Input
+                    type="date"
+                    value={rollAssignedAt}
+                    onChange={(e) => setRollAssignedAt(e.target.value)}
+                  />
                 </div>
 
                 {rollPipeCalGPerFt && (

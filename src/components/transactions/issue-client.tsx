@@ -502,11 +502,23 @@ export function IssueClient({
                 placeholder="Choose material..."
                 searchPlaceholder="Search material..."
                 sortable
-                options={calibratedPipes.map((pipe) => ({
-                  value: pipe.id,
-                  label: `${pipe.pipe_code} — ${pipe.pipe_name}${pipe.package_name ? ` [${pipe.package_name}]` : ''}`,
-                  subLabel: `${Number(pipe.active_calibration?.grams_per_foot).toFixed(2)} g/ft`,
-                }))}
+                dateSortable
+                options={calibratedPipes.map((pipe) => {
+                  const assignDate = pipe.assigned_at || pipe.created_at;
+                  const assignLabel = assignDate
+                    ? new Date(assignDate).toLocaleDateString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })
+                    : '';
+                  return {
+                    value: pipe.id,
+                    label: `${pipe.pipe_code} — ${pipe.pipe_name}${pipe.package_name ? ` [${pipe.package_name}]` : ''}`,
+                    subLabel: `${Number(pipe.active_calibration?.grams_per_foot).toFixed(2)} g/ft${assignLabel ? ` · Assigned: ${assignLabel}` : ''}`,
+                    sortDate: assignDate,
+                  };
+                })}
               />
               {selectedPipe &&
                 (selectedPipe.package_name ||
@@ -539,19 +551,31 @@ export function IssueClient({
                 searchPlaceholder="Search roll..."
                 emptyOptionLabel={rollRequired ? undefined : 'No specific roll'}
                 sortable
-                options={availableRolls.map((r) => ({
-                  value: r.id,
-                  label: r.roll_name,
-                  subLabel: `Remaining: ${
-                    r.remaining_length_ft != null
-                      ? `${Number(r.remaining_length_ft).toFixed(2)} ft`
-                      : '—'
-                  } / ${
-                    r.remaining_weight_g != null
-                      ? `${Number(r.remaining_weight_g).toFixed(1)} g`
-                      : '—'
-                  }`,
-                }))}
+                dateSortable
+                options={availableRolls.map((r) => {
+                  const assignDate = r.assigned_at || r.created_at;
+                  const assignLabel = assignDate
+                    ? new Date(assignDate).toLocaleDateString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })
+                    : '';
+                  return {
+                    value: r.id,
+                    label: r.roll_name,
+                    subLabel: `Remaining: ${
+                      r.remaining_length_ft != null
+                        ? `${Number(r.remaining_length_ft).toFixed(2)} ft`
+                        : '—'
+                    } / ${
+                      r.remaining_weight_g != null
+                        ? `${Number(r.remaining_weight_g).toFixed(1)} g`
+                        : '—'
+                    }${assignLabel ? ` · Assigned: ${assignLabel}` : ''}`,
+                    sortDate: assignDate,
+                  };
+                })}
               />
             </div>
           )}

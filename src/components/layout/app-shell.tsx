@@ -17,11 +17,13 @@ import {
   X,
   LogOut,
   Cylinder,
+  Calculator,
+  Wrench,
 } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import { BrandPoweredBy } from '@/components/ui/brand-watermark';
 import { createClient, isSupabaseConfigured } from '@/lib/supabase/client';
-import type { UserProfile } from '@/lib/supabase/types';
+import type { AdminAccentTheme, UiAccessConfig, UserProfile } from '@/lib/supabase/types';
 
 interface NavItem {
   label: string;
@@ -32,19 +34,30 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['admin', 'operator', 'viewer'] },
-  { label: 'Site Data', href: '/sites', icon: MapPin, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Calculator', href: '/calculator', icon: Calculator, roles: ['employee'] },
+  { label: 'Site Data', href: '/sites', icon: MapPin, roles: ['admin', 'operator', 'viewer', 'employee'] },
   { label: 'My History', href: '/my-history', icon: History, roles: ['employee'] },
   { label: 'Material Issue & Return', href: '/transactions', icon: ArrowLeftRight, roles: ['admin', 'operator', 'viewer'] },
   { label: 'Employees & Users', href: '/employees', icon: Users, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Materials & Rolls', href: '/pipes', icon: Wrench, roles: ['admin', 'operator'] },
   { label: 'Reports', href: '/reports', icon: BarChart3, roles: ['admin', 'operator', 'viewer'] },
   { label: 'Settings', href: '/settings', icon: Settings, roles: ['admin'] },
   { label: 'Audit Logs', href: '/audit-logs', icon: FileText, roles: ['admin'] },
 ];
 
+const ACCENT_HEX: Record<AdminAccentTheme, string> = {
+  copper: '#B85D32',
+  blue: '#2563EB',
+  emerald: '#059669',
+  slate: '#334155',
+  violet: '#7C3AED',
+};
+
 interface AppShellProps {
   children: React.ReactNode;
   businessName: string;
   profile: UserProfile | null;
+  uiConfig?: UiAccessConfig;
 }
 
 function NavLinks({
@@ -97,19 +110,21 @@ function NavLinks({
   );
 }
 
-export function AppShell({ children, businessName, profile }: AppShellProps) {
+export function AppShell({ children, businessName, profile, uiConfig }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const accentHex = ACCENT_HEX[uiConfig?.adminUi.accentColor || 'copper'] || '#B85D32';
+  const defaultWidth = uiConfig?.adminUi.compactSidebar ? 224 : 272;
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    if (typeof window === 'undefined') return 272;
+    if (typeof window === 'undefined') return defaultWidth;
     try {
       const saved = Number(window.localStorage.getItem('umiya_sidebar_width'));
       if (saved >= 200 && saved <= 420) return saved;
     } catch {
       // ignore
     }
-    return 272;
+    return defaultWidth;
   });
   const isResizingRef = useRef(false);
 
@@ -144,7 +159,26 @@ export function AppShell({ children, businessName, profile }: AppShellProps) {
   const visibleItems = NAV_ITEMS.filter((item) => {
     if (!item.roles) return true;
     if (!profile) return item.href === '/pipes';
-    return item.roles.includes(profile.role);
+    if (!item.roles.includes(profile.role)) return false;
+
+    if (!uiConfig) return true;
+
+    if (profile.role === 'employee') {
+      if (item.href === '/calculator') return uiConfig.employeeAccess.showCalculator;
+      if (item.href === '/my-history') return uiConfig.employeeAccess.showMyHistory;
+      if (item.href === '/sites') return uiConfig.employeeAccess.showSites;
+    }
+
+    if (profile.role === 'operator') {
+      if (item.href === '/') return uiConfig.operatorAccess.showDashboard;
+      if (item.href === '/sites') return uiConfig.operatorAccess.showSites;
+      if (item.href === '/transactions') return uiConfig.operatorAccess.showTransactions;
+      if (item.href === '/employees') return uiConfig.operatorAccess.showEmployees;
+      if (item.href === '/reports') return uiConfig.operatorAccess.showReports;
+      if (item.href === '/pipes') return uiConfig.operatorAccess.canManagePipes;
+    }
+
+    return true;
   });
 
   async function handleSignOut() {
@@ -167,7 +201,10 @@ export function AppShell({ children, businessName, profile }: AppShellProps) {
         className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#E7E2DA] bg-white"
       >
         <div className="flex items-center gap-3 px-5 py-5 border-b border-[#E7E2DA]">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B85D32] text-white shadow-sm">
+          <div
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm"
+            style={{ backgroundColor: accentHex }}
+          >
             <Cylinder className="h-5 w-5" />
           </div>
           <div className="min-w-0">

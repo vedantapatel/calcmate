@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownAZ, ArrowUpZA, Check, ChevronDown, Search } from 'lucide-react';
+import { ArrowDownAZ, ArrowUpZA, CalendarArrowDown, CalendarArrowUp, Check, ChevronDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 
 export interface SearchableSelectOption {
   value: string;
   label: string;
   subLabel?: string;
+  sortDate?: string | null;
 }
 
 interface SearchableSelectProps {
@@ -18,6 +19,7 @@ interface SearchableSelectProps {
   searchPlaceholder?: string;
   emptyOptionLabel?: string;
   sortable?: boolean;
+  dateSortable?: boolean;
   defaultSortOrder?: 'asc' | 'desc';
   disabled?: boolean;
   className?: string;
@@ -32,6 +34,7 @@ export function SearchableSelect({
   searchPlaceholder = 'Search...',
   emptyOptionLabel,
   sortable = false,
+  dateSortable = false,
   defaultSortOrder = 'asc',
   disabled = false,
   className,
@@ -39,6 +42,7 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'name' | 'date'>('name');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(defaultSortOrder);
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -91,8 +95,16 @@ export function SearchableSelect({
         )
       : [...options];
 
-    if (sortable) {
+    if (sortable || dateSortable) {
       filtered.sort((a, b) => {
+        if (dateSortable && sortBy === 'date') {
+          const da = a.sortDate ? new Date(a.sortDate).getTime() : 0;
+          const db = b.sortDate ? new Date(b.sortDate).getTime() : 0;
+          const diff = da - db;
+          if (diff !== 0) {
+            return sortOrder === 'asc' ? diff : -diff;
+          }
+        }
         const cmp = a.label.localeCompare(b.label, undefined, {
           numeric: true,
           sensitivity: 'base',
@@ -101,7 +113,7 @@ export function SearchableSelect({
       });
     }
     return filtered;
-  }, [options, search, sortable, sortOrder]);
+  }, [options, search, sortable, dateSortable, sortBy, sortOrder]);
 
   return (
     <div ref={containerRef} className={cn('relative', className)}>
@@ -148,25 +160,71 @@ export function SearchableSelect({
             {sortable && (
               <button
                 type="button"
-                onClick={() =>
-                  setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-                }
+                onClick={() => {
+                  if (sortBy !== 'name') {
+                    setSortBy('name');
+                    setSortOrder('asc');
+                  } else {
+                    setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                  }
+                }}
                 title={
-                  sortOrder === 'asc'
-                    ? 'Sorted Ascending — click for Descending'
-                    : 'Sorted Descending — click for Ascending'
+                  sortBy === 'name' && sortOrder === 'asc'
+                    ? 'Sorted A–Z — click for Z–A'
+                    : 'Sorted Z–A — click for A–Z'
                 }
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E7E2DA] bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-[#F3EFE9] cursor-pointer shrink-0"
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer shrink-0',
+                  sortBy === 'name'
+                    ? 'border-[#B85D32]/50 bg-[#FDF3ED] text-[#9A4A24]'
+                    : 'border-[#E7E2DA] bg-white text-slate-700 hover:bg-[#F3EFE9]'
+                )}
               >
-                {sortOrder === 'asc' ? (
+                {sortBy === 'name' && sortOrder === 'desc' ? (
                   <>
-                    <ArrowDownAZ className="h-3.5 w-3.5 text-[#B85D32]" />
-                    Asc
+                    <ArrowUpZA className="h-3.5 w-3.5 text-[#B85D32]" />
+                    Z-A
                   </>
                 ) : (
                   <>
-                    <ArrowUpZA className="h-3.5 w-3.5 text-[#B85D32]" />
-                    Desc
+                    <ArrowDownAZ className="h-3.5 w-3.5 text-[#B85D32]" />
+                    A-Z
+                  </>
+                )}
+              </button>
+            )}
+            {dateSortable && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (sortBy !== 'date') {
+                    setSortBy('date');
+                    setSortOrder('desc');
+                  } else {
+                    setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+                  }
+                }}
+                title={
+                  sortBy === 'date' && sortOrder === 'desc'
+                    ? 'Sorted by Date (Newest first) — click for Oldest first'
+                    : 'Sorted by Date (Oldest first) — click for Newest first'
+                }
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer shrink-0',
+                  sortBy === 'date'
+                    ? 'border-[#B85D32]/50 bg-[#FDF3ED] text-[#9A4A24]'
+                    : 'border-[#E7E2DA] bg-white text-slate-700 hover:bg-[#F3EFE9]'
+                )}
+              >
+                {sortBy === 'date' && sortOrder === 'asc' ? (
+                  <>
+                    <CalendarArrowUp className="h-3.5 w-3.5 text-[#B85D32]" />
+                    Old
+                  </>
+                ) : (
+                  <>
+                    <CalendarArrowDown className="h-3.5 w-3.5 text-[#B85D32]" />
+                    New
                   </>
                 )}
               </button>

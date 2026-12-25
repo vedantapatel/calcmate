@@ -8,7 +8,7 @@ import {
   Scale,
   Wrench,
 } from 'lucide-react';
-import { getAuthContext, DEFAULT_APP_SETTINGS } from '@/lib/supabase/auth';
+import { getAuthContext, DEFAULT_APP_SETTINGS, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import {
   getDashboardStats,
   getPipesWithActiveCalibration,
@@ -33,8 +33,13 @@ export default async function DashboardPage() {
   ]);
 
   const settings = ctx?.settings || DEFAULT_APP_SETTINGS;
+  const uiConfig = resolveUiAccessConfig(settings.ui_access_config);
   const canIssue = ctx ? ['admin', 'operator'].includes(ctx.profile.role) : false;
-  const canManagePipes = !ctx || ctx.profile.role === 'admin';
+  const canManagePipes = !ctx || ctx.profile.role === 'admin' || (ctx.profile.role === 'operator' && uiConfig.operatorAccess.canManagePipes);
+
+  if (ctx?.profile.role === 'operator' && !uiConfig.operatorAccess.showDashboard) {
+    redirect('/transactions');
+  }
 
   return (
     <div className="space-y-6">
@@ -45,10 +50,11 @@ export default async function DashboardPage() {
               {settings.business_name}
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Calculator-first material issue &amp; return operations
+              {uiConfig.adminUi.customTagline || 'Calculator-first material issue & return operations'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          {uiConfig.dashboard.showQuickActions && (
+            <div className="flex flex-wrap items-center gap-2.5">
             {canIssue && (
               <>
                 <Link href="/transactions?type=issue">
@@ -85,30 +91,36 @@ export default async function DashboardPage() {
                 Reports
               </Button>
             </Link>
-          </div>
+            </div>
+          )}
         </div>
       </FadeInSlide>
 
       {/* Primary Calculator-First Experience */}
-      <FadeInSlide delay={0.05}>
-        <CopperCalculator
-          pipes={pipes}
-          defaultPrecision={settings.display_precision_ft}
-          canIssue={canIssue}
-          canManagePipes={canManagePipes}
-        />
-      </FadeInSlide>
+      {uiConfig.dashboard.showCalculator && (
+        <FadeInSlide delay={0.05}>
+          <CopperCalculator
+            pipes={pipes}
+            defaultPrecision={settings.display_precision_ft}
+            canIssue={canIssue}
+            canManagePipes={canManagePipes}
+          />
+        </FadeInSlide>
+      )}
 
       {/* KPI Strip with Material Type Filter */}
-      <DashboardKpis
-        activeEmployees={stats.activeEmployees}
-        pipes={pipes}
-        postedIssues={stats.postedIssues}
-        postedReturns={stats.postedReturns}
-        precision={settings.display_precision_ft}
-      />
+      {uiConfig.dashboard.showKpis && (
+        <DashboardKpis
+          activeEmployees={stats.activeEmployees}
+          pipes={pipes}
+          postedIssues={stats.postedIssues}
+          postedReturns={stats.postedReturns}
+          precision={settings.display_precision_ft}
+        />
+      )}
 
       {/* Recent Transactions */}
+      {uiConfig.dashboard.showRecentTransactions && (
       <FadeInSlide delay={0.12}>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between border-b border-[#E7E2DA]">
@@ -183,6 +195,7 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </FadeInSlide>
+      )}
     </div>
   );
 }

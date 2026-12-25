@@ -11,12 +11,14 @@ import {
   Copy,
   Search,
   Trash2,
+  Edit3,
 } from 'lucide-react';
 import {
   createUserAccountAction,
   deleteUserAccountAction,
   linkUserEmployeeAction,
   updateJoiningPasswordAction,
+  updateUserAccountDetailsAction,
   updateUserProfileAction,
 } from '@/lib/actions/admin';
 import type { Employee, Organization, UserProfile, UserRole } from '@/lib/supabase/types';
@@ -151,6 +153,16 @@ export function UsersClient({
   const [deleteUserTarget, setDeleteUserTarget] = useState<UserProfile | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
   const [deleteUserError, setDeleteUserError] = useState<string | null>(null);
+
+  const [editUserTarget, setEditUserTarget] = useState<UserProfile | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('employee');
+  const [editStatus, setEditStatus] = useState<'active' | 'inactive'>('active');
+  const [editPassword, setEditPassword] = useState('');
+  const [editOrgPassword, setEditOrgPassword] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   async function handleUpdateJoinPassword(e: React.FormEvent) {
     e.preventDefault();
@@ -343,6 +355,44 @@ export function UsersClient({
     );
     setDeleteUserTarget(null);
     setToast(`Permanently deleted user account "${deletedName}".`);
+    router.refresh();
+  }
+
+  function openEditUserModal(u: UserProfile) {
+    setEditUserTarget(u);
+    setEditName(u.display_name);
+    setEditEmail(u.email);
+    setEditRole(u.role);
+    setEditStatus(u.status);
+    setEditPassword('');
+    setEditOrgPassword('');
+    setEditError(null);
+  }
+
+  async function handleSaveEditUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editUserTarget) return;
+    setEditSaving(true);
+    setEditError(null);
+    const res = await updateUserAccountDetailsAction({
+      targetUserId: editUserTarget.id,
+      display_name: editName,
+      email: editEmail,
+      role: editRole,
+      status: editStatus,
+      new_password: editPassword || undefined,
+      org_password: editOrgPassword || undefined,
+    });
+    setEditSaving(false);
+    if (!res.ok) {
+      setEditError(res.error);
+      return;
+    }
+    updateUsers((prev) => prev.map((item) => (item.id === res.data.id ? res.data : item)));
+    setToast(`Updated user "${res.data.display_name}"${editPassword.trim() ? ' (including password)' : ''}.`);
+    setEditUserTarget(null);
+    setEditPassword('');
+    setEditOrgPassword('');
     router.refresh();
   }
 
@@ -571,34 +621,44 @@ export function UsersClient({
                       </Badge>
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      {u.id !== currentUserId && (
-                        <div className="inline-flex items-center gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              handleRoleOrStatusChange(
-                                u,
-                                u.role,
-                                u.status === 'active' ? 'inactive' : 'active'
-                              )
-                            }
-                          >
-                            {u.status === 'active' ? 'Deactivate' : 'Activate'}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setDeleteUserTarget(u);
-                              setDeleteUserError(null);
-                            }}
-                            title="Delete User Account"
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                          </Button>
-                        </div>
-                      )}
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openEditUserModal(u)}
+                          title="Edit User Details & Password"
+                        >
+                          <Edit3 className="h-3.5 w-3.5 text-slate-600" />
+                        </Button>
+                        {u.id !== currentUserId && (
+                          <>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                handleRoleOrStatusChange(
+                                  u,
+                                  u.role,
+                                  u.status === 'active' ? 'inactive' : 'active'
+                                )
+                              }
+                            >
+                              {u.status === 'active' ? 'Deactivate' : 'Activate'}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setDeleteUserTarget(u);
+                                setDeleteUserError(null);
+                              }}
+                              title="Delete User Account"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
                     </td>
                   </tr>
                   );
@@ -713,6 +773,123 @@ export function UsersClient({
                 {deletingUser ? 'Deleting...' : 'Delete User'}
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+      {editUserTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-[#E7E2DA] bg-white p-6 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FDF3ED] text-[#B85D32] border border-[#F2D5C4] shrink-0">
+                <Edit3 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Edit User Details &amp; Password
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Update profile details or set a new password for {editUserTarget.display_name}.
+                </p>
+              </div>
+            </div>
+
+            {editError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEditUser} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Display Name *</label>
+                <Input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">Email *</label>
+                <Input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Role</label>
+                  <Select
+                    value={editRole}
+                    disabled={editUserTarget.id === currentUserId}
+                    onChange={(e) => setEditRole(e.target.value as UserRole)}
+                  >
+                    <option value="employee">employee</option>
+                    <option value="operator">operator</option>
+                    <option value="admin">admin</option>
+                    <option value="viewer">viewer</option>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700">Status</label>
+                  <Select
+                    value={editStatus}
+                    disabled={editUserTarget.id === currentUserId}
+                    onChange={(e) => setEditStatus(e.target.value as 'active' | 'inactive')}
+                  >
+                    <option value="active">active</option>
+                    <option value="inactive">inactive</option>
+                  </Select>
+                </div>
+              </div>
+
+              {editRole !== editUserTarget.role &&
+                (editRole === 'operator' || editRole === 'admin') && (
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-[#B85D32]">
+                      Organisation Password (required for {editRole}) *
+                    </label>
+                    <Input
+                      type="password"
+                      required
+                      placeholder="Enter organisation password..."
+                      value={editOrgPassword}
+                      onChange={(e) => setEditOrgPassword(e.target.value)}
+                    />
+                  </div>
+                )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-slate-700">
+                  New Password (optional, min 8 chars)
+                </label>
+                <Input
+                  type="password"
+                  minLength={8}
+                  placeholder="Leave blank to keep current password"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={editSaving}
+                  onClick={() => setEditUserTarget(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={editSaving}>
+                  {editSaving ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

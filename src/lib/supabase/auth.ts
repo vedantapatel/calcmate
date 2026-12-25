@@ -1,7 +1,64 @@
 import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { createClient, isServerSupabaseConfigured } from './server';
-import type { AppSettings, Organization, UserProfile, UserRole } from './types';
+import type {
+  AppSettings,
+  Organization,
+  UiAccessConfig,
+  UserProfile,
+  UserRole,
+} from './types';
+
+export const DEFAULT_UI_ACCESS_CONFIG: UiAccessConfig = {
+  adminUi: {
+    accentColor: 'copper',
+    compactSidebar: false,
+    customTagline: 'Calculator-first material issue & return operations',
+  },
+  dashboard: {
+    showQuickActions: true,
+    showCalculator: true,
+    showKpis: true,
+    showRecentTransactions: true,
+  },
+  employeeAccess: {
+    showCalculator: true,
+    showMyHistory: true,
+    allowReturnRequest: true,
+    showSites: false,
+  },
+  operatorAccess: {
+    showDashboard: true,
+    showSites: true,
+    showTransactions: true,
+    showEmployees: true,
+    showReports: true,
+    canManagePipes: false,
+  },
+};
+
+export function resolveUiAccessConfig(
+  raw?: Partial<UiAccessConfig> | null
+): UiAccessConfig {
+  return {
+    adminUi: {
+      ...DEFAULT_UI_ACCESS_CONFIG.adminUi,
+      ...(raw?.adminUi || {}),
+    },
+    dashboard: {
+      ...DEFAULT_UI_ACCESS_CONFIG.dashboard,
+      ...(raw?.dashboard || {}),
+    },
+    employeeAccess: {
+      ...DEFAULT_UI_ACCESS_CONFIG.employeeAccess,
+      ...(raw?.employeeAccess || {}),
+    },
+    operatorAccess: {
+      ...DEFAULT_UI_ACCESS_CONFIG.operatorAccess,
+      ...(raw?.operatorAccess || {}),
+    },
+  };
+}
 
 export interface AuthContext {
   userId: string;
@@ -22,6 +79,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   require_roll_selection: false,
   employee_history_max_days: 0,
   employee_history_view_mode: 'both',
+  ui_access_config: DEFAULT_UI_ACCESS_CONFIG,
   updated_by: null,
   updated_at: '2026-01-01T00:00:00.000Z',
 };

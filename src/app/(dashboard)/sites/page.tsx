@@ -1,4 +1,5 @@
-import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { DEFAULT_APP_SETTINGS, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import {
   computeIssuesWithBalances,
   getAllEmployees,
@@ -19,7 +20,7 @@ export default async function SitesPage() {
   const supabase = configured ? await createClient() : null;
 
   const [ctx, sites, employees, pipes, issRes, retRes, reqRes] = await Promise.all([
-    requireAuth(['admin', 'operator', 'viewer']),
+    requireAuth(['admin', 'operator', 'viewer', 'employee']),
     getAllSites(),
     getAllEmployees(),
     getPipesWithActiveCalibration(),
@@ -50,6 +51,13 @@ export default async function SitesPage() {
   ]);
 
   const settings = ctx.settings || DEFAULT_APP_SETTINGS;
+  const uiConfig = resolveUiAccessConfig(settings.ui_access_config);
+  if (ctx.profile.role === 'employee' && !uiConfig.employeeAccess.showSites) {
+    redirect('/calculator');
+  }
+  if (ctx.profile.role === 'operator' && !uiConfig.operatorAccess.showSites) {
+    redirect('/');
+  }
   const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
   const isAdmin = ctx.profile.role === 'admin';
 

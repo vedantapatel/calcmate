@@ -91,6 +91,15 @@ export function EditIssueEntryModal({
   });
   const [jobReference, setJobReference] = useState(issue.job_reference || '');
   const [notes, setNotes] = useState(issue.notes || '');
+  const [createdAt, setCreatedAt] = useState(() => {
+    try {
+      const d = new Date(issue.created_at);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    } catch {
+      return '';
+    }
+  });
   const [primaryInput, setPrimaryInput] = useState<'weight' | 'length'>('weight');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -187,6 +196,7 @@ export function EditIssueEntryModal({
       tare_weight: tareWeight,
       job_reference: jobReference,
       notes,
+      created_at: createdAt ? new Date(createdAt).toISOString() : undefined,
     });
 
     setSaving(false);
@@ -364,7 +374,17 @@ export function EditIssueEntryModal({
           </div>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="grid sm:grid-cols-3 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-slate-700">
+              Entry Date &amp; Time
+            </label>
+            <Input
+              type="datetime-local"
+              value={createdAt}
+              onChange={(e) => setCreatedAt(e.target.value)}
+            />
+          </div>
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">
               Job Reference

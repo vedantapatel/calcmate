@@ -16,6 +16,7 @@ import type {
   Site,
 } from '@/lib/supabase/types';
 import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
+import { EditReturnEntryModal } from '@/components/transactions/edit-return-entry-modal';
 import {
   BreakdownModal,
   type BreakdownItem,
@@ -57,6 +58,8 @@ export function HistoryClient({
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
   const [editedMap, setEditedMap] = useState<Record<string, IssueTransaction>>({});
   const [editingIssue, setEditingIssue] = useState<IssueTransaction | null>(null);
+  const [editedReturnMap, setEditedReturnMap] = useState<Record<string, ReturnTransaction>>({});
+  const [editingReturn, setEditingReturn] = useState<ReturnTransaction | null>(null);
   const [completionTarget, setCompletionTarget] = useState<{
     id: string;
     txNumber: string;
@@ -78,8 +81,11 @@ export function HistoryClient({
   );
 
   const returns = useMemo(
-    () => initialReturns.filter((r) => !deletedIds.has(r.issue_transaction_id)),
-    [initialReturns, deletedIds]
+    () =>
+      initialReturns
+        .filter((r) => !deletedIds.has(r.issue_transaction_id))
+        .map((r) => editedReturnMap[r.id] || r),
+    [initialReturns, deletedIds, editedReturnMap]
   );
   const [search, setSearch] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState<string>('all');
@@ -189,6 +195,7 @@ export function HistoryClient({
           status: i.status,
           entryStatus,
           createdAt: i.created_at,
+          createdByName: i.created_by_name_snapshot || null,
         };
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -600,7 +607,12 @@ export function HistoryClient({
                   {pagedRows.map((row) => (
                     <tr key={row.id} className="hover:bg-[#FAF8F5]/60">
                       <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
-                        {formatDateTimeInTz(row.createdAt, timezone)}
+                        <p>{formatDateTimeInTz(row.createdAt, timezone)}</p>
+                        {row.createdByName && (
+                          <p className="text-[10px] text-slate-400 mt-0.5">
+                            by {row.createdByName}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-xs font-medium">
                         <Link
@@ -622,13 +634,30 @@ export function HistoryClient({
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {row.returnCount > 0 ? (
-                          <div>
-                            <p className="font-mono font-semibold text-xs text-emerald-700">
-                              {formatLengthFt(row.returnedLengthFt, precision)}
-                            </p>
-                            <p className="font-mono font-semibold text-xs text-emerald-700/80">
-                              {formatWeightG(row.returnedWeightG)}
-                            </p>
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            <div>
+                              <p className="font-mono font-semibold text-xs text-emerald-700">
+                                {formatLengthFt(row.returnedLengthFt, precision)}
+                              </p>
+                              <p className="font-mono font-semibold text-xs text-emerald-700/80">
+                                {formatWeightG(row.returnedWeightG)}
+                              </p>
+                            </div>
+                            {isAdmin && (returnsByIssue.get(row.id)?.[0] || null) && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Edit return entry"
+                                aria-label="Edit return entry"
+                                onClick={() => {
+                                  const firstRet = returnsByIssue.get(row.id)?.[0];
+                                  if (firstRet) setEditingReturn(firstRet);
+                                }}
+                                className="h-6 w-6 p-0 text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 no-print"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                              </Button>
+                            )}
                           </div>
                         ) : (
                           <span className="text-xs text-slate-400">—</span>
@@ -759,6 +788,20 @@ export function HistoryClient({
             setEditedMap((prev) => ({ ...prev, [updated.id]: updated }));
             setToast(`Updated entry ${updated.transaction_number}.`);
             setEditingIssue(null);
+            router.refresh();
+          }}
+        />
+      )}
+
+      {editingReturn && (
+        <EditReturnEntryModal
+          ret={editingReturn}
+          precision={precision}
+          onClose={() => setEditingReturn(null)}
+          onSaved={(updated) => {
+            setEditedReturnMap((prev) => ({ ...prev, [updated.id]: updated }));
+            setToast(`Updated return entry ${updated.transaction_number}.`);
+            setEditingReturn(null);
             router.refresh();
           }}
         />

@@ -4,10 +4,43 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, CheckCircle2, AlertCircle, Trash2, AlertTriangle } from 'lucide-react';
 import { resetAllEntryDataAction, updateAppSettingsAction } from '@/lib/actions/admin';
-import type { AppSettings, EmployeeHistoryViewMode } from '@/lib/supabase/types';
+import type {
+  AdminAccentTheme,
+  AppSettings,
+  EmployeeHistoryViewMode,
+  UiAccessConfig,
+} from '@/lib/supabase/types';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/input';
+
+const DEFAULT_UI_CONFIG: UiAccessConfig = {
+  adminUi: {
+    accentColor: 'copper',
+    compactSidebar: false,
+    customTagline: 'Calculator-first material issue & return operations',
+  },
+  dashboard: {
+    showQuickActions: true,
+    showCalculator: true,
+    showKpis: true,
+    showRecentTransactions: true,
+  },
+  employeeAccess: {
+    showCalculator: true,
+    showMyHistory: true,
+    allowReturnRequest: true,
+    showSites: false,
+  },
+  operatorAccess: {
+    showDashboard: true,
+    showSites: true,
+    showTransactions: true,
+    showEmployees: true,
+    showReports: true,
+    canManagePipes: false,
+  },
+};
 
 export function SettingsClient({ initialSettings }: { initialSettings: AppSettings }) {
   const router = useRouter();
@@ -35,6 +68,24 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
     useState<EmployeeHistoryViewMode>(
       initialSettings.employee_history_view_mode ?? 'both'
     );
+  const [uiConfig, setUiConfig] = useState<UiAccessConfig>(() => ({
+    adminUi: {
+      ...DEFAULT_UI_CONFIG.adminUi,
+      ...(initialSettings.ui_access_config?.adminUi || {}),
+    },
+    dashboard: {
+      ...DEFAULT_UI_CONFIG.dashboard,
+      ...(initialSettings.ui_access_config?.dashboard || {}),
+    },
+    employeeAccess: {
+      ...DEFAULT_UI_CONFIG.employeeAccess,
+      ...(initialSettings.ui_access_config?.employeeAccess || {}),
+    },
+    operatorAccess: {
+      ...DEFAULT_UI_CONFIG.operatorAccess,
+      ...(initialSettings.ui_access_config?.operatorAccess || {}),
+    },
+  }));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -61,6 +112,7 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
       require_roll_selection: requireRollSelection,
       employee_history_max_days: Number(employeeHistoryMaxDays),
       employee_history_view_mode: employeeHistoryViewMode,
+      ui_access_config: uiConfig,
     });
 
     setSaving(false);
@@ -249,6 +301,181 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
                   <option value="site_wise">Site-wise Only</option>
                   <option value="material_wise">Material-wise Only</option>
                 </Select>
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-[#E7E2DA] space-y-5">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Admin UI, Dashboard Visibility &amp; Role Access Control
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Customize the Admin UI appearance, choose which sections appear on the Dashboard, and control exactly what Employee and Operator accounts can see and do.
+              </p>
+            </div>
+
+            {/* Admin UI Customization */}
+            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                1. Admin UI &amp; Branding
+              </p>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">Accent Theme Color</label>
+                  <Select
+                    value={uiConfig.adminUi.accentColor}
+                    onChange={(e) =>
+                      setUiConfig((prev) => ({
+                        ...prev,
+                        adminUi: {
+                          ...prev.adminUi,
+                          accentColor: e.target.value as AdminAccentTheme,
+                        },
+                      }))
+                    }
+                  >
+                    <option value="copper">Copper (Default)</option>
+                    <option value="blue">Royal Blue</option>
+                    <option value="emerald">Emerald Green</option>
+                    <option value="slate">Classic Slate</option>
+                    <option value="violet">Royal Violet</option>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700">Dashboard Tagline</label>
+                  <Input
+                    value={uiConfig.adminUi.customTagline}
+                    onChange={(e) =>
+                      setUiConfig((prev) => ({
+                        ...prev,
+                        adminUi: {
+                          ...prev.adminUi,
+                          customTagline: e.target.value,
+                        },
+                      }))
+                    }
+                    placeholder="Calculator-first material issue & return operations"
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={uiConfig.adminUi.compactSidebar}
+                  onChange={(e) =>
+                    setUiConfig((prev) => ({
+                      ...prev,
+                      adminUi: { ...prev.adminUi, compactSidebar: e.target.checked },
+                    }))
+                  }
+                  className="h-4 w-4 rounded accent-[#B85D32]"
+                />
+                Use compact sidebar width by default
+              </label>
+            </div>
+
+            {/* Dashboard Visibility */}
+            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                2. Dashboard Sections Visibility
+              </p>
+              <div className="grid sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-700">
+                {(
+                  [
+                    ['showQuickActions', 'Show Quick Action Buttons (Issue / Return / Reports)'],
+                    ['showCalculator', 'Show Copper Calculator on Dashboard'],
+                    ['showKpis', 'Show KPI Summary Cards'],
+                    ['showRecentTransactions', 'Show Recent Issue Transactions Table'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={uiConfig.dashboard[key]}
+                      onChange={(e) =>
+                        setUiConfig((prev) => ({
+                          ...prev,
+                          dashboard: { ...prev.dashboard, [key]: e.target.checked },
+                        }))
+                      }
+                      className="h-4 w-4 rounded accent-[#B85D32]"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Employee User Access */}
+            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                3. Employee User Visibility &amp; Access
+              </p>
+              <div className="grid sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-700">
+                {(
+                  [
+                    ['showCalculator', 'Allow Calculator Page (/calculator)'],
+                    ['showMyHistory', 'Allow My History Page (/my-history)'],
+                    ['allowReturnRequest', 'Allow Return Material Requests in My History'],
+                    ['showSites', 'Allow Site Data View (/sites)'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={uiConfig.employeeAccess[key]}
+                      onChange={(e) =>
+                        setUiConfig((prev) => ({
+                          ...prev,
+                          employeeAccess: {
+                            ...prev.employeeAccess,
+                            [key]: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="h-4 w-4 rounded accent-[#B85D32]"
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Operator Access */}
+            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                4. Operator Visibility &amp; Access
+              </p>
+              <div className="grid sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-700">
+                {(
+                  [
+                    ['showDashboard', 'Show Dashboard (/)'],
+                    ['showSites', 'Show Site Data (/sites)'],
+                    ['showTransactions', 'Show Material Issue & Return (/transactions)'],
+                    ['showEmployees', 'Show Employees (/employees)'],
+                    ['showReports', 'Show Reports (/reports)'],
+                    ['canManagePipes', 'Allow Materials & Rolls Management (/pipes)'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={uiConfig.operatorAccess[key]}
+                      onChange={(e) =>
+                        setUiConfig((prev) => ({
+                          ...prev,
+                          operatorAccess: {
+                            ...prev.operatorAccess,
+                            [key]: e.target.checked,
+                          },
+                        }))
+                      }
+                      className="h-4 w-4 rounded accent-[#B85D32]"
+                    />
+                    {label}
+                  </label>
+                ))}
               </div>
             </div>
           </div>

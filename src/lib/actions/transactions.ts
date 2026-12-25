@@ -9,6 +9,7 @@ import {
   issueTransactionSchema,
   returnTransactionSchema,
   updateIssueEntrySchema,
+  updateReturnEntrySchema,
 } from '@/lib/validations/schemas';
 import type {
   EmployeeReturnRequest,
@@ -22,7 +23,7 @@ export async function createIssueTransactionAction(
   raw: unknown
 ): Promise<ActionResult<IssueTransaction>> {
   try {
-    await assertServerRole(['admin', 'operator']);
+    const ctx = await assertServerRole(['admin', 'operator']);
     const parsed = issueTransactionSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid issue payload' };
@@ -238,7 +239,9 @@ export async function createIssueTransactionAction(
 
     let finalTx = data as IssueTransaction;
 
-    const patchFields: Record<string, unknown> = {};
+    const patchFields: Record<string, unknown> = {
+      created_by_name_snapshot: ctx.profile.display_name,
+    };
     if (resolvedRoll) {
       patchFields.roll_id = resolvedRoll.id;
       patchFields.roll_name_snapshot = resolvedRoll.roll_name;
@@ -290,7 +293,7 @@ export async function createReturnTransactionAction(
   raw: unknown
 ): Promise<ActionResult<ReturnTransaction>> {
   try {
-    await assertServerRole(['admin', 'operator']);
+    const ctx = await assertServerRole(['admin', 'operator']);
     const parsed = returnTransactionSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid return payload' };
@@ -349,22 +352,24 @@ export async function createReturnTransactionAction(
     }
 
     let ret = data as ReturnTransaction;
+    const returnPatch: Record<string, unknown> = {
+      created_by_name_snapshot: ctx.profile.display_name,
+    };
     if (isLengthPrimary && exactReturnLengthFt) {
-      const { data: updatedRet } = await supabase
-        .from('return_transactions')
-        .update({
-          returned_length_ft: exactReturnLengthFt
-            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
-            .toFixed(4),
-          returned_weight_g: returnedG
-            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
-            .toFixed(4),
-        })
-        .eq('id', ret.id)
-        .select()
-        .single<ReturnTransaction>();
-      if (updatedRet) ret = updatedRet;
+      returnPatch.returned_length_ft = exactReturnLengthFt
+        .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+        .toFixed(4);
+      returnPatch.returned_weight_g = returnedG
+        .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+        .toFixed(4);
     }
+    const { data: updatedRet } = await supabase
+      .from('return_transactions')
+      .update(returnPatch)
+      .eq('id', ret.id)
+      .select()
+      .single<ReturnTransaction>();
+    if (updatedRet) ret = updatedRet;
 
     // Save explicit pending/complete choice on the parent issue entry
     await supabase
@@ -687,6 +692,7 @@ export async function reviewEmployeeReturnRequestAction(
       .update({
         returned_length_ft: req.requested_length_ft,
         returned_weight_g: req.requested_weight_g,
+        created_by_name_snapshot: ctx.profile.display_name,
       })
       .eq('id', retTx.id);
 
@@ -954,6 +960,9 @@ export async function updateIssueEntryAction(
         calculated_length_ft: newLengthFtStr,
         job_reference: input.job_reference || null,
         notes: input.notes || null,
+        ...(input.created_at
+          ? { created_at: new Date(input.created_at).toISOString() }
+          : {}),
       })
       .eq('id', input.issue_id)
       .select()
@@ -989,6 +998,110 @@ export async function updateIssueEntryAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to update entry',
+    };
+  }
+}
+
+export async function updateReturnEntryAction(
+  raw: unknown
+): Promise<ActionResult<ReturnTransaction>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    const parsed = updateReturnEntrySchema.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Invalid return entry data',
+      };
+    }
+
+    const input = parsed.data;
+    const supabase = await createClient();
+
+    const { data: before } = await supabase
+      .from('return_transactions')
+      .select('*')
+      .eq('id', input.return_id)
+      .single<ReturnTransaction>();
+
+    if (!before) {
+      return { ok: false, error: 'Return entry not found.' };
+    }
+    if (before.status === 'reversed') {
+      return { ok: false, error: 'Reversed return entries cannot be edited.' };
+    }
+
+    const gramsPerFoot = new Decimal(before.grams_per_foot_snapshot);
+    let newWeightGDec: Decimal;
+    let newLengthFtDec: Decimal;
+
+    if (input.input_mode === 'length' && input.length_ft) {
+      const len = Number(input.length_ft);
+      if (Number.isNaN(len) || len <= 0) {
+        return { ok: false, error: 'Return length must be greater than zero.' };
+      }
+      newLengthFtDec = new Decimal(len);
+      newWeightGDec = newLengthFtDec.times(gramsPerFoot);
+    } else {
+      const w = Number(input.returned_weight);
+      if (Number.isNaN(w) || w <= 0) {
+        return { ok: false, error: 'Return weight must be greater than zero.' };
+      }
+      newWeightGDec =
+        input.original_input_unit === 'kg'
+          ? new Decimal(w).times(1000)
+          : new Decimal(w);
+      newLengthFtDec = newWeightGDec.div(gramsPerFoot);
+    }
+
+    const { data: updated, error } = await supabase
+      .from('return_transactions')
+      .update({
+        original_input_unit: input.original_input_unit,
+        returned_weight_g: newWeightGDec
+          .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+          .toFixed(4),
+        returned_length_ft: newLengthFtDec
+          .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+          .toFixed(4),
+        notes: input.notes || null,
+        ...(input.created_at
+          ? { created_at: new Date(input.created_at).toISOString() }
+          : {}),
+      })
+      .eq('id', input.return_id)
+      .select()
+      .single<ReturnTransaction>();
+
+    if (error || !updated) {
+      return { ok: false, error: error?.message || 'Failed to update return entry.' };
+    }
+
+    await supabase.from('audit_logs').insert({
+      actor_user_id: ctx.userId,
+      actor_name: ctx.profile.display_name,
+      action: 'return_entry.updated',
+      entity_type: 'return_transaction',
+      entity_id: input.return_id,
+      before_values: before,
+      after_values: updated,
+      organization_id: ctx.profile.organization_id,
+    });
+
+    revalidatePath('/');
+    revalidatePath('/sites');
+    revalidatePath('/transactions');
+    revalidatePath('/returns');
+    revalidatePath('/history');
+    revalidatePath('/pipes');
+    revalidatePath('/reports');
+    revalidatePath('/employees');
+    revalidatePath('/audit-logs');
+    return { ok: true, data: updated };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update return entry',
     };
   }
 }

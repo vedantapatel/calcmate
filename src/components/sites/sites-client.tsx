@@ -32,6 +32,7 @@ import {
   toggleIssueCompletionAction,
 } from '@/lib/actions/transactions';
 import { EditIssueEntryModal } from '@/components/transactions/edit-issue-entry-modal';
+import { EditReturnEntryModal } from '@/components/transactions/edit-return-entry-modal';
 import {
   BreakdownModal,
   type BreakdownItem,
@@ -75,7 +76,7 @@ export function SitesClient({
   pipes,
   openIssues,
   issues: initialIssues,
-  returns,
+  returns: initialReturns,
   returnRequests: initialReturnRequests = [],
   returnToleranceG,
   timezone,
@@ -95,6 +96,10 @@ export function SitesClient({
     Record<string, IssueTransaction>
   >({});
   const [editingIssue, setEditingIssue] = useState<IssueTransaction | null>(null);
+  const [editedReturnMap, setEditedReturnMap] = useState<
+    Record<string, ReturnTransaction>
+  >({});
+  const [editingReturn, setEditingReturn] = useState<ReturnTransaction | null>(null);
   const [closedModalOpen, setClosedModalOpen] = useState(false);
   const [closedSearch, setClosedSearch] = useState('');
   const [togglingSiteName, setTogglingSiteName] = useState<string | null>(null);
@@ -356,6 +361,14 @@ export function SitesClient({
     });
   }
 
+  const returns = useMemo(
+    () =>
+      initialReturns
+        .filter((r) => !deletedIssueIds.has(r.issue_transaction_id))
+        .map((r) => editedReturnMap[r.id] || r),
+    [initialReturns, deletedIssueIds, editedReturnMap]
+  );
+
   const returnsByIssue = useMemo(() => {
     const m = new Map<string, ReturnTransaction[]>();
     for (const r of returns) {
@@ -366,6 +379,30 @@ export function SitesClient({
     }
     return m;
   }, [returns]);
+
+  const siteReturnEntries = useMemo(() => {
+    if (!selectedSite) return [];
+    const issueMap = new Map(issues.map((i) => [i.id, i]));
+    return returns
+      .filter((r) => {
+        const parent = issueMap.get(r.issue_transaction_id);
+        return parent && (parent.site_name || '') === selectedSite;
+      })
+      .map((r) => {
+        const parent = issueMap.get(r.issue_transaction_id)!;
+        return {
+          raw: r,
+          parentTxNumber: parent.transaction_number,
+          employeeName: parent.employee_name_snapshot,
+          pipeLabel: `${parent.pipe_code_snapshot} · ${parent.pipe_name_snapshot}`,
+        };
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.raw.created_at).getTime() -
+          new Date(a.raw.created_at).getTime()
+      );
+  }, [returns, issues, selectedSite]);
 
   const filteredSiteList = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -419,6 +456,7 @@ export function SitesClient({
           entryStatus,
           status: i.status,
           createdAt: i.created_at,
+          createdByName: i.created_by_name_snapshot || null,
         };
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -1274,7 +1312,12 @@ export function SitesClient({
                           {siteEntries.map((row) => (
                             <tr key={row.id} className="hover:bg-[#FAF8F5]/60">
                               <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
-                                {formatDateTimeInTz(row.createdAt, timezone)}
+                                <p>{formatDateTimeInTz(row.createdAt, timezone)}</p>
+                                {row.createdByName && (
+                                  <p className="text-[10px] text-slate-400 mt-0.5">
+                                    by {row.createdByName}
+                                  </p>
+                                )}
                               </td>
                               <td className="px-4 py-3 text-xs font-medium">
                                 <Link
@@ -1397,10 +1440,106 @@ export function SitesClient({
                   )}
                 </CardContent>
               </Card>
+
+              {/* Material Returned in Site */}
+              <Card>
+                <CardHeader className="border-b border-[#E7E2DA]">
+                  <CardTitle className="text-base">
+                    Material Returned in Site ({siteReturnEntries.length})
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                  {siteReturnEntries.length === 0 ? (
+                    <p className="p-6 text-xs text-slate-500 text-center">
+                      No material return entries recorded for this site yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className="bg-[#FAF8F5] text-xs uppercase text-slate-500 border-b border-[#E7E2DA]">
+                          <tr>
+                            <th className="px-4 py-3 font-semibold">Date/Time</th>
+                            <th className="px-4 py-3 font-semibold">Employee</th>
+                            <th className="px-4 py-3 font-semibold">Material</th>
+                            <th className="px-4 py-3 font-semibold text-right">Returned</th>
+                            <th className="px-4 py-3 font-semibold">Notes</th>
+                            {isAdmin && (
+                              <th className="px-4 py-3 font-semibold text-right">Action</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E7E2DA]">
+                          {siteReturnEntries.map(({ raw: ret, parentTxNumber, employeeName, pipeLabel }) => (
+                            <tr key={ret.id} className="hover:bg-[#FAF8F5]/60">
+                              <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                                <p>{formatDateTimeInTz(ret.created_at, timezone)}</p>
+                                {ret.created_by_name_snapshot && (
+                                  <p className="text-[10px] text-slate-400 mt-0.5">
+                                    by {ret.created_by_name_snapshot}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-4 py-3 text-xs font-medium text-slate-900">
+                                {employeeName}
+                                <p className="text-[10px] font-mono text-slate-400">
+                                  Ref: {parentTxNumber}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700">{pipeLabel}</td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <p className="font-mono font-semibold text-xs text-emerald-700">
+                                  {formatLengthFt(ret.returned_length_ft, precision)}
+                                </p>
+                                <p className="font-mono font-semibold text-xs text-emerald-700/80">
+                                  {formatWeightG(ret.returned_weight_g)}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-500">
+                                {ret.notes || '—'}
+                              </td>
+                              {isAdmin && (
+                                <td className="px-4 py-3 text-right whitespace-nowrap">
+                                  {ret.status !== 'reversed' ? (
+                                    <button
+                                      type="button"
+                                      title={`Edit return ${ret.transaction_number}`}
+                                      aria-label={`Edit return ${ret.transaction_number}`}
+                                      onClick={() => setEditingReturn(ret)}
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-[#B85D32] hover:bg-[#FDF3ED] transition-colors cursor-pointer"
+                                    >
+                                      <Edit3 className="h-3.5 w-3.5" />
+                                    </button>
+                                  ) : (
+                                    <Badge variant="danger">Reversed</Badge>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
             </>
           )}
         </div>
       </div>
+
+      {editingReturn && (
+        <EditReturnEntryModal
+          ret={editingReturn}
+          precision={precision}
+          titleContext={`Site: ${selectedSite}`}
+          onClose={() => setEditingReturn(null)}
+          onSaved={(updated) => {
+            setEditedReturnMap((prev) => ({ ...prev, [updated.id]: updated }));
+            setEditingReturn(null);
+            router.refresh();
+          }}
+        />
+      )}
 
       {/* Closed Sites List Modal */}
       <AnimatePresence>

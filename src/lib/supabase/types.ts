@@ -7,6 +7,36 @@ export type TransactionStatus = 'posted' | 'reversed';
 
 export type EmployeeHistoryViewMode = 'both' | 'site_wise' | 'material_wise';
 
+export type AdminAccentTheme = 'copper' | 'blue' | 'emerald' | 'slate' | 'violet';
+
+export interface UiAccessConfig {
+  adminUi: {
+    accentColor: AdminAccentTheme;
+    compactSidebar: boolean;
+    customTagline: string;
+  };
+  dashboard: {
+    showQuickActions: boolean;
+    showCalculator: boolean;
+    showKpis: boolean;
+    showRecentTransactions: boolean;
+  };
+  employeeAccess: {
+    showCalculator: boolean;
+    showMyHistory: boolean;
+    allowReturnRequest: boolean;
+    showSites: boolean;
+  };
+  operatorAccess: {
+    showDashboard: boolean;
+    showSites: boolean;
+    showTransactions: boolean;
+    showEmployees: boolean;
+    showReports: boolean;
+    canManagePipes: boolean;
+  };
+}
+
 export interface AppSettings {
   id: number;
   business_name: string;
@@ -18,6 +48,7 @@ export interface AppSettings {
   require_roll_selection?: boolean;
   employee_history_max_days?: number;
   employee_history_view_mode?: EmployeeHistoryViewMode;
+  ui_access_config?: Partial<UiAccessConfig> | null;
   updated_by: string | null;
   updated_at: string;
 }
@@ -68,6 +99,7 @@ export interface PipeSpecification {
   material_grade: string | null;
   status: RecordStatus;
   notes: string | null;
+  assigned_at?: string;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -95,6 +127,7 @@ export interface MaterialRoll {
   initial_weight_g: string | null;
   initial_length_ft: string | null;
   status?: RecordStatus;
+  assigned_at?: string;
   created_by: string | null;
   created_at: string;
 }
@@ -155,6 +188,7 @@ export interface IssueTransaction {
   reversed_by: string | null;
   reversed_at: string | null;
   created_by: string | null;
+  created_by_name_snapshot?: string | null;
   created_at: string;
   idempotency_key: string | null;
 }
@@ -175,6 +209,7 @@ export interface ReturnTransaction {
   reversed_by: string | null;
   reversed_at: string | null;
   created_by: string | null;
+  created_by_name_snapshot?: string | null;
   created_at: string;
   idempotency_key: string | null;
 }

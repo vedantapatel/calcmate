@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
-import { DEFAULT_APP_SETTINGS, getAuthContext } from '@/lib/supabase/auth';
+import { DEFAULT_APP_SETTINGS, getAuthContext, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { isServerSupabaseConfigured } from '@/lib/supabase/server';
 
 export default async function DashboardLayout({
@@ -21,6 +21,7 @@ export default async function DashboardLayout({
       <AppShell
         businessName={ctx?.settings.business_name || DEFAULT_APP_SETTINGS.business_name}
         profile={ctx?.profile || null}
+        uiConfig={resolveUiAccessConfig(ctx?.settings.ui_access_config)}
       >
         {!configured && (
           <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">

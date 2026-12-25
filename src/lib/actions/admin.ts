@@ -41,6 +41,9 @@ export async function updateAppSettingsAction(
       require_roll_selection: parsed.data.require_roll_selection,
       employee_history_max_days: parsed.data.employee_history_max_days,
       employee_history_view_mode: parsed.data.employee_history_view_mode,
+      ...(parsed.data.ui_access_config
+        ? { ui_access_config: parsed.data.ui_access_config }
+        : {}),
       updated_by: ctx.userId,
     };
 
@@ -167,6 +170,87 @@ export async function updateUserProfileAction(
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Failed to update user',
+    };
+  }
+}
+
+export async function updateUserAccountDetailsAction(payload: {
+  targetUserId: string;
+  display_name: string;
+  email: string;
+  role: UserRole;
+  status: 'active' | 'inactive';
+  new_password?: string;
+  org_password?: string;
+}): Promise<ActionResult<UserProfile>> {
+  try {
+    const ctx = await assertServerRole(['admin']);
+    if (!ctx.profile.organization_id) {
+      return { ok: false, error: 'Organisation not found for your account.' };
+    }
+    if (
+      payload.targetUserId === ctx.userId &&
+      (payload.status === 'inactive' || payload.role !== 'admin')
+    ) {
+      return {
+        ok: false,
+        error: 'You cannot deactivate or demote your own admin account.',
+      };
+    }
+
+    const supabase = await createClient();
+    const { data: before } = await supabase
+      .from('user_profiles')
+      .select('*')
+      .eq('id', payload.targetUserId)
+      .eq('organization_id', ctx.profile.organization_id)
+      .single<UserProfile>();
+
+    if (!before) {
+      return { ok: false, error: 'User profile not found in your organisation.' };
+    }
+
+    if (payload.role !== before.role && PRIVILEGED_ROLES.has(payload.role)) {
+      if (!payload.org_password || payload.org_password.trim().length === 0) {
+        return {
+          ok: false,
+          error: `Organisation password is required to assign the ${payload.role} role.`,
+        };
+      }
+      const { error: verifyError } = await supabase.rpc('verify_organisation_password', {
+        p_org_password: payload.org_password,
+      });
+      if (verifyError) {
+        return { ok: false, error: verifyError.message || 'Invalid organisation password.' };
+      }
+    }
+
+    const trimmedPassword = payload.new_password?.trim() || '';
+    if (trimmedPassword && trimmedPassword.length < 8) {
+      return { ok: false, error: 'New password must be at least 8 characters.' };
+    }
+
+    const { data, error } = await supabase.rpc('admin_update_user_account', {
+      p_user_id: payload.targetUserId,
+      p_display_name: payload.display_name.trim(),
+      p_email: payload.email.trim(),
+      p_role: payload.role,
+      p_status: payload.status,
+      p_new_password: trimmedPassword || null,
+    });
+
+    if (error || !data) {
+      return { ok: false, error: error?.message || 'Failed to update user account.' };
+    }
+
+    revalidatePath('/employees');
+    revalidatePath('/users');
+    revalidatePath('/audit-logs');
+    return { ok: true, data: data as UserProfile };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to update user account',
     };
   }
 }

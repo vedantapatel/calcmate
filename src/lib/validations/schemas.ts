@@ -15,6 +15,7 @@ export const employeeSchema = z.object({
   joining_date: z.string().trim().optional().or(z.literal('')),
   status: z.enum(['active', 'inactive']).default('active'),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
+  assigned_at: z.string().trim().optional().or(z.literal('')),
 });
 
 export const pipeSpecificationSchema = z.object({
@@ -61,6 +62,7 @@ export const pipeSpecificationSchema = z.object({
   material_grade: z.string().trim().max(60).optional().or(z.literal('')),
   status: z.enum(['active', 'inactive']).default('active'),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
+  assigned_at: z.string().trim().optional().or(z.literal('')),
 });
 
 export const calibrationSchema = z
@@ -125,6 +127,7 @@ export const materialRollSchema = z
       .refine((v) => !v || (!Number.isNaN(Number(v)) && Number(v) > 0), {
         message: 'Initial length must be positive',
       }),
+    assigned_at: z.string().trim().optional().or(z.literal('')),
   })
   .refine((d) => Boolean(d.initial_weight_g || d.initial_length_ft), {
     message: 'Enter either initial weight or initial length (ft)',
@@ -199,6 +202,17 @@ export const updateIssueEntrySchema = z.object({
   tare_weight: z.string().trim().optional().or(z.literal('')),
   job_reference: z.string().trim().max(120).optional().or(z.literal('')),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
+  created_at: z.string().trim().optional().or(z.literal('')),
+});
+
+export const updateReturnEntrySchema = z.object({
+  return_id: z.string().uuid('Invalid return entry ID'),
+  original_input_unit: z.enum(['g', 'kg']),
+  input_mode: z.enum(['weight', 'length']).default('weight'),
+  length_ft: z.string().trim().optional().or(z.literal('')),
+  returned_weight: z.string().trim().min(1, 'Return weight or length is required'),
+  notes: z.string().trim().max(500).optional().or(z.literal('')),
+  created_at: z.string().trim().optional().or(z.literal('')),
 });
 
 export const appSettingsSchema = z.object({
@@ -220,7 +234,34 @@ export const appSettingsSchema = z.object({
   restock_returns_to_roll: z.boolean().default(true),
   require_roll_selection: z.boolean().default(false),
   employee_history_max_days: z.coerce.number().int().min(0).max(3650).default(0),
-  employee_history_view_mode: z
-    .enum(['both', 'site_wise', 'material_wise'])
-    .default('both'),
+  employee_history_view_mode: z.enum(['both', 'site_wise', 'material_wise']).default('both'),
+  ui_access_config: z
+    .object({
+      adminUi: z.object({
+        accentColor: z.enum(['copper', 'blue', 'emerald', 'slate', 'violet']).default('copper'),
+        compactSidebar: z.boolean().default(false),
+        customTagline: z.string().trim().max(160).default('Calculator-first material issue & return operations'),
+      }),
+      dashboard: z.object({
+        showQuickActions: z.boolean().default(true),
+        showCalculator: z.boolean().default(true),
+        showKpis: z.boolean().default(true),
+        showRecentTransactions: z.boolean().default(true),
+      }),
+      employeeAccess: z.object({
+        showCalculator: z.boolean().default(true),
+        showMyHistory: z.boolean().default(true),
+        allowReturnRequest: z.boolean().default(true),
+        showSites: z.boolean().default(false),
+      }),
+      operatorAccess: z.object({
+        showDashboard: z.boolean().default(true),
+        showSites: z.boolean().default(true),
+        showTransactions: z.boolean().default(true),
+        showEmployees: z.boolean().default(true),
+        showReports: z.boolean().default(true),
+        canManagePipes: z.boolean().default(false),
+      }),
+    })
+    .optional(),
 });

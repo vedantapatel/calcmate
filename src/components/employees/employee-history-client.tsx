@@ -269,6 +269,7 @@ export function EmployeeHistoryClient({
         jobRef: i.job_reference || '—',
         status: i.status,
         createdAt: i.created_at,
+        createdByName: i.created_by_name_snapshot || null,
       })),
       ...durationFilteredReturns.map((r) => {
         const parent = issueMap.get(r.issue_transaction_id);
@@ -286,6 +287,7 @@ export function EmployeeHistoryClient({
           jobRef: r.notes || '—',
           status: r.status,
           createdAt: r.created_at,
+          createdByName: r.created_by_name_snapshot || null,
         };
       }),
     ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -835,7 +837,12 @@ export function EmployeeHistoryClient({
                   {ledgerRows.map((row) => (
                     <tr key={`${row.type}-${row.id}`} className="hover:bg-[#FAF8F5]/60">
                       <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
-                        {formatDateTimeInTz(row.createdAt, timezone)}
+                        <p>{formatDateTimeInTz(row.createdAt, timezone)}</p>
+                        {row.createdByName && (
+                          <p className="text-[10px] text-slate-400 mt-0.5">
+                            by {row.createdByName}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <Badge variant={row.type === 'issue' ? 'copper' : 'success'}>

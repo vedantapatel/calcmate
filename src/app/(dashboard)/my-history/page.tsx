@@ -1,4 +1,5 @@
-import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { DEFAULT_APP_SETTINGS, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { computeIssuesWithBalances } from '@/lib/supabase/queries';
 import { createClient } from '@/lib/supabase/server';
 import type {
@@ -14,6 +15,11 @@ import { Card, CardContent } from '@/components/ui/card';
 export default async function MyHistoryPage() {
   const ctx = await requireAuth(['employee', 'admin', 'operator', 'viewer']);
   const settings = ctx.settings || DEFAULT_APP_SETTINGS;
+  const uiConfig = resolveUiAccessConfig(settings.ui_access_config);
+  const isEmployeeRole = ctx.profile.role === 'employee';
+  if (isEmployeeRole && !uiConfig.employeeAccess.showMyHistory) {
+    redirect('/calculator');
+  }
   const supabase = await createClient();
 
   const { data: employee } = await supabase
@@ -32,7 +38,6 @@ export default async function MyHistoryPage() {
     );
   }
 
-  const isEmployeeRole = ctx.profile.role === 'employee';
   const maxHistoryDays = isEmployeeRole
     ? (settings.employee_history_max_days ?? 0)
     : 0;
@@ -78,14 +83,18 @@ export default async function MyHistoryPage() {
 
   const openIssues = computeIssuesWithBalances(issues || [], returns || []);
 
+  const showReturnBox = !isEmployeeRole || uiConfig.employeeAccess.allowReturnRequest;
+
   return (
     <div className="space-y-8">
-      <EmployeeReturnClient
-        openIssues={openIssues}
-        initialRequests={returnRequests || []}
-        timezone={settings.timezone}
-        precision={settings.display_precision_ft}
-      />
+      {showReturnBox && (
+        <EmployeeReturnClient
+          openIssues={openIssues}
+          initialRequests={returnRequests || []}
+          timezone={settings.timezone}
+          precision={settings.display_precision_ft}
+        />
+      )}
       <EmployeeHistoryClient
         employee={employee}
         issues={issues || []}
