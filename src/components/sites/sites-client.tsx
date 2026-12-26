@@ -179,9 +179,7 @@ export function SitesClient({
 
   const allSiteNames = openSiteNames;
 
-  const [selectedSite, setSelectedSite] = useState<string>(
-    openSiteNames[0]?.name || ''
-  );
+  const [selectedSite, setSelectedSite] = useState<string>('');
 
   // Add site modal
   const [addSiteOpen, setAddSiteOpen] = useState(false);

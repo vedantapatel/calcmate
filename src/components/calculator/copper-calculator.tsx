@@ -69,9 +69,7 @@ export function CopperCalculator({
     [pipeList]
   );
 
-  const [selectedPipeId, setSelectedPipeId] = useState<string>(
-    activePipes[0]?.id || ''
-  );
+  const [selectedPipeId, setSelectedPipeId] = useState<string>('');
   const [direction, setDirection] =
     useState<CalculationDirection>('weight_to_length');
   const [method, setMethod] = useState<MeasurementMethod>('direct');

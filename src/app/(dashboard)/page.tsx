@@ -15,6 +15,7 @@ import {
 } from '@/lib/supabase/queries';
 import { CopperCalculator } from '@/components/calculator/copper-calculator';
 import { DashboardKpis } from '@/components/dashboard/dashboard-kpis';
+import { DashboardCollapsiblePanels } from '@/components/dashboard/dashboard-collapsible-panels';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -118,6 +119,17 @@ export default async function DashboardPage() {
           precision={settings.display_precision_ft}
         />
       )}
+
+      {/* Collapsible Remaining Material-wise Rolls & Pending Issued Entries */}
+      <FadeInSlide delay={0.1}>
+        <DashboardCollapsiblePanels
+          pipes={pipes}
+          pendingIssues={stats.pendingIssues}
+          timezone={settings.timezone}
+          precision={settings.display_precision_ft}
+          canIssue={canIssue}
+        />
+      </FadeInSlide>
 
       {/* Recent Transactions */}
       {uiConfig.dashboard.showRecentTransactions && (

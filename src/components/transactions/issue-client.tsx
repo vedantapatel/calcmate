@@ -74,10 +74,8 @@ export function IssueClient({
     [pipes]
   );
 
-  const [employeeId, setEmployeeId] = useState(activeEmployees[0]?.id || '');
-  const [pipeId, setPipeId] = useState(
-    initialParams?.pipeId || calibratedPipes[0]?.id || ''
-  );
+  const [employeeId, setEmployeeId] = useState('');
+  const [pipeId, setPipeId] = useState(initialParams?.pipeId || '');
   const [rollId, setRollId] = useState(initialParams?.rollId || '');
   const [siteName, setSiteName] = useState(initialSiteName);
   const [method, setMethod] = useState<MeasurementMethod>(
@@ -91,10 +89,8 @@ export function IssueClient({
   const [beforeWeight, setBeforeWeight] = useState(initialParams?.before || '');
   const [afterWeight, setAfterWeight] = useState(initialParams?.after || '');
   const [lengthFt, setLengthFt] = useState(() => {
-    if (!initialParams?.gross) return '';
-    const pipe = calibratedPipes.find(
-      (p) => p.id === (initialParams?.pipeId || calibratedPipes[0]?.id)
-    );
+    if (!initialParams?.gross || !initialParams?.pipeId) return '';
+    const pipe = calibratedPipes.find((p) => p.id === initialParams.pipeId);
     if (!pipe?.active_calibration) return '';
     try {
       const g = new Decimal(initialParams.gross);
@@ -552,6 +548,7 @@ export function IssueClient({
                 emptyOptionLabel={rollRequired ? undefined : 'No specific roll'}
                 sortable
                 dateSortable
+                remainingSortable
                 options={availableRolls.map((r) => {
                   const assignDate = r.assigned_at || r.created_at;
                   const assignLabel = assignDate
@@ -561,6 +558,12 @@ export function IssueClient({
                         year: 'numeric',
                       })
                     : '';
+                  const remSort =
+                    r.remaining_weight_g != null
+                      ? Number(r.remaining_weight_g)
+                      : r.remaining_length_ft != null
+                        ? Number(r.remaining_length_ft)
+                        : 0;
                   return {
                     value: r.id,
                     label: r.roll_name,
@@ -574,9 +577,21 @@ export function IssueClient({
                         : '—'
                     }${assignLabel ? ` · Assigned: ${assignLabel}` : ''}`,
                     sortDate: assignDate,
+                    sortRemaining: remSort,
                   };
                 })}
               />
+              {selectedRoll && (
+                <p className="text-[11px] font-mono text-emerald-700">
+                  Remaining in {selectedRoll.roll_name}:{' '}
+                  {selectedRoll.remaining_length_ft != null
+                    ? `${Number(selectedRoll.remaining_length_ft).toFixed(precision)} ft`
+                    : '—'}
+                  {selectedRoll.remaining_weight_g != null
+                    ? ` (${Number(selectedRoll.remaining_weight_g).toFixed(1)} g)`
+                    : ''}
+                </p>
+              )}
             </div>
           )}
 

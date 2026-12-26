@@ -878,8 +878,7 @@ export async function updateIssueEntryAction(
             .from('issue_transactions')
             .select('id, net_weight_g, calculated_length_ft')
             .eq('roll_id', input.roll_id)
-            .eq('status', 'posted')
-            .neq('id', input.issue_id),
+            .eq('status', 'posted'),
           supabase
             .from('app_settings')
             .select('restock_returns_to_roll')
@@ -915,23 +914,35 @@ export async function updateIssueEntryAction(
         }
       }
 
+      const isSameRoll = before.roll_id === input.roll_id;
+
       if (roll.initial_weight_g !== null && roll.initial_weight_g !== undefined) {
-        const remW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
-        if (newNetG.gt(remW)) {
+        const currentRemW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
+        const maxAllowedW = isSameRoll
+          ? currentRemW.plus(before.net_weight_g)
+          : currentRemW;
+        if (newNetG.gt(maxAllowedW)) {
           return {
             ok: false,
-            error: `Updated weight (${newNetG.toFixed(2)} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
+            error: isSameRoll
+              ? `Additional weight (${newNetG.minus(before.net_weight_g).toFixed(2)} g) exceeds remaining balance in roll "${roll.roll_name}" (${currentRemW.toFixed(2)} g).`
+              : `Updated weight (${newNetG.toFixed(2)} g) exceeds remaining balance in roll "${roll.roll_name}" (${currentRemW.toFixed(2)} g).`,
           };
         }
       } else if (
         roll.initial_length_ft !== null &&
         roll.initial_length_ft !== undefined
       ) {
-        const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
-        if (newLengthFt.gt(remL)) {
+        const currentRemL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
+        const maxAllowedL = isSameRoll
+          ? currentRemL.plus(before.calculated_length_ft)
+          : currentRemL;
+        if (newLengthFt.gt(maxAllowedL)) {
           return {
             ok: false,
-            error: `Updated length (${newLengthFtStr} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
+            error: isSameRoll
+              ? `Additional length (${newLengthFt.minus(before.calculated_length_ft).toFixed(2)} ft) exceeds remaining balance in roll "${roll.roll_name}" (${currentRemL.toFixed(2)} ft).`
+              : `Updated length (${newLengthFtStr} ft) exceeds remaining balance in roll "${roll.roll_name}" (${currentRemL.toFixed(2)} ft).`,
           };
         }
       }

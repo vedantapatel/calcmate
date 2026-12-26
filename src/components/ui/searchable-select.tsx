@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownAZ, ArrowUpZA, CalendarArrowDown, CalendarArrowUp, Check, ChevronDown, Search } from 'lucide-react';
+import { ArrowDown01, ArrowDownAZ, ArrowUp01, ArrowUpZA, CalendarArrowDown, CalendarArrowUp, Check, ChevronDown, Search } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 
 export interface SearchableSelectOption {
@@ -9,6 +9,7 @@ export interface SearchableSelectOption {
   label: string;
   subLabel?: string;
   sortDate?: string | null;
+  sortRemaining?: number | null;
 }
 
 interface SearchableSelectProps {
@@ -20,6 +21,7 @@ interface SearchableSelectProps {
   emptyOptionLabel?: string;
   sortable?: boolean;
   dateSortable?: boolean;
+  remainingSortable?: boolean;
   defaultSortOrder?: 'asc' | 'desc';
   disabled?: boolean;
   className?: string;
@@ -35,6 +37,7 @@ export function SearchableSelect({
   emptyOptionLabel,
   sortable = false,
   dateSortable = false,
+  remainingSortable = false,
   defaultSortOrder = 'asc',
   disabled = false,
   className,
@@ -42,7 +45,7 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [sortBy, setSortBy] = useState<'name' | 'date'>('name');
+  const [sortBy, setSortBy] = useState<'name' | 'date' | 'remaining'>('name');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>(defaultSortOrder);
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -95,12 +98,20 @@ export function SearchableSelect({
         )
       : [...options];
 
-    if (sortable || dateSortable) {
+    if (sortable || dateSortable || remainingSortable) {
       filtered.sort((a, b) => {
         if (dateSortable && sortBy === 'date') {
           const da = a.sortDate ? new Date(a.sortDate).getTime() : 0;
           const db = b.sortDate ? new Date(b.sortDate).getTime() : 0;
           const diff = da - db;
+          if (diff !== 0) {
+            return sortOrder === 'asc' ? diff : -diff;
+          }
+        }
+        if (remainingSortable && sortBy === 'remaining') {
+          const ra = a.sortRemaining ?? 0;
+          const rb = b.sortRemaining ?? 0;
+          const diff = ra - rb;
           if (diff !== 0) {
             return sortOrder === 'asc' ? diff : -diff;
           }
@@ -113,7 +124,7 @@ export function SearchableSelect({
       });
     }
     return filtered;
-  }, [options, search, sortable, dateSortable, sortBy, sortOrder]);
+  }, [options, search, sortable, dateSortable, remainingSortable, sortBy, sortOrder]);
 
   return (
     <div ref={containerRef} className={cn('relative', className)}>
@@ -225,6 +236,42 @@ export function SearchableSelect({
                   <>
                     <CalendarArrowDown className="h-3.5 w-3.5 text-[#B85D32]" />
                     New
+                  </>
+                )}
+              </button>
+            )}
+            {remainingSortable && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (sortBy !== 'remaining') {
+                    setSortBy('remaining');
+                    setSortOrder('asc');
+                  } else {
+                    setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                  }
+                }}
+                title={
+                  sortBy === 'remaining' && sortOrder === 'asc'
+                    ? 'Remaining Ascending (Low to High) — click for Descending'
+                    : 'Remaining Descending (High to Low) — click for Ascending'
+                }
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer shrink-0',
+                  sortBy === 'remaining'
+                    ? 'border-[#B85D32]/50 bg-[#FDF3ED] text-[#9A4A24]'
+                    : 'border-[#E7E2DA] bg-white text-slate-700 hover:bg-[#F3EFE9]'
+                )}
+              >
+                {sortBy === 'remaining' && sortOrder === 'desc' ? (
+                  <>
+                    <ArrowUp01 className="h-3.5 w-3.5 text-[#B85D32]" />
+                    Rem ↓
+                  </>
+                ) : (
+                  <>
+                    <ArrowDown01 className="h-3.5 w-3.5 text-[#B85D32]" />
+                    Rem ↑
                   </>
                 )}
               </button>

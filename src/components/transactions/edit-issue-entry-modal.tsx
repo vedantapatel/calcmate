@@ -64,7 +64,7 @@ export function EditIssueEntryModal({
       const d = new Decimal(rawG);
       return initialUnit === 'kg'
         ? d.div(1000).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString()
-        : d.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString();
+        : d.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString();
     } catch {
       return rawG;
     }
@@ -75,7 +75,7 @@ export function EditIssueEntryModal({
       const d = new Decimal(issue.tare_weight_g);
       return initialUnit === 'kg'
         ? d.div(1000).toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString()
-        : d.toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString();
+        : d.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toString();
     } catch {
       return '';
     }
@@ -83,7 +83,7 @@ export function EditIssueEntryModal({
   const [lengthFt, setLengthFt] = useState(() => {
     try {
       return new Decimal(issue.calculated_length_ft)
-        .toDecimalPlaces(precision, Decimal.ROUND_HALF_UP)
+        .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
         .toString();
     } catch {
       return issue.calculated_length_ft;

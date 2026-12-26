@@ -290,6 +290,7 @@ export async function getDashboardStats() {
         returned_length_ft: string;
       }>,
       recentIssues: [] as IssueTransaction[],
+      pendingIssues: [] as IssueTransaction[],
     };
   }
 
@@ -299,6 +300,7 @@ export async function getDashboardStats() {
     { data: issues },
     { data: returns },
     { data: recentIssues },
+    { data: candidatePendingIssues },
   ] = await Promise.all([
     supabase
       .from('employees')
@@ -318,7 +320,24 @@ export async function getDashboardStats() {
       .order('created_at', { ascending: false })
       .limit(6)
       .returns<IssueTransaction[]>(),
+    supabase
+      .from('issue_transactions')
+      .select('*')
+      .eq('status', 'posted')
+      .or('is_completed.is.null,is_completed.eq.false')
+      .order('created_at', { ascending: false })
+      .limit(100)
+      .returns<IssueTransaction[]>(),
   ]);
+
+  const returnedIssueIdSet = new Set(
+    (returns || []).map((r) => r.issue_transaction_id)
+  );
+  const pendingIssues = (candidatePendingIssues || []).filter(
+    (iss) =>
+      iss.is_completed === false ||
+      (iss.is_completed == null && !returnedIssueIdSet.has(iss.id))
+  );
 
   let issW = new Decimal(0);
   let issL = new Decimal(0);
@@ -355,6 +374,7 @@ export async function getDashboardStats() {
       returned_length_ft: string;
     }>,
     recentIssues: recentIssues || [],
+    pendingIssues,
   };
 }
 
