@@ -147,23 +147,48 @@ export async function getPipesWithActiveCalibration(): Promise<
   }
 
   return (pipes || []).map((pipe) => {
+    const pipeRolls = rollsByPipe.get(pipe.id) || [];
+    const activeRolls = pipeRolls.filter((r) => r.status !== 'inactive');
     const used = usedByPipe.get(pipe.id) || {
       w: new Decimal(0),
       l: new Decimal(0),
     };
-    const remW =
-      pipe.initial_weight_g !== null && pipe.initial_weight_g !== undefined
-        ? Decimal.max(0, new Decimal(pipe.initial_weight_g).minus(used.w)).toFixed(4)
-        : null;
-    const remL =
-      pipe.initial_length_ft !== null && pipe.initial_length_ft !== undefined
-        ? Decimal.max(0, new Decimal(pipe.initial_length_ft).minus(used.l)).toFixed(4)
-        : null;
+
+    let remW: string | null = null;
+    let remL: string | null = null;
+
+    if (activeRolls.length > 0) {
+      let rollRemW = new Decimal(0);
+      let rollRemL = new Decimal(0);
+      let hasRollW = false;
+      let hasRollL = false;
+      for (const r of activeRolls) {
+        if (r.remaining_weight_g !== null && r.remaining_weight_g !== undefined) {
+          rollRemW = rollRemW.plus(r.remaining_weight_g);
+          hasRollW = true;
+        }
+        if (r.remaining_length_ft !== null && r.remaining_length_ft !== undefined) {
+          rollRemL = rollRemL.plus(r.remaining_length_ft);
+          hasRollL = true;
+        }
+      }
+      remW = hasRollW ? rollRemW.toFixed(4) : null;
+      remL = hasRollL ? rollRemL.toFixed(4) : null;
+    } else {
+      remW =
+        pipe.initial_weight_g !== null && pipe.initial_weight_g !== undefined
+          ? Decimal.max(0, new Decimal(pipe.initial_weight_g).minus(used.w)).toFixed(4)
+          : null;
+      remL =
+        pipe.initial_length_ft !== null && pipe.initial_length_ft !== undefined
+          ? Decimal.max(0, new Decimal(pipe.initial_length_ft).minus(used.l)).toFixed(4)
+          : null;
+    }
 
     return {
       ...pipe,
       active_calibration: revMap.get(pipe.id) || null,
-      rolls: rollsByPipe.get(pipe.id) || [],
+      rolls: pipeRolls,
       used_weight_g: used.w.toFixed(4),
       used_length_ft: used.l.toFixed(4),
       remaining_weight_g: remW,

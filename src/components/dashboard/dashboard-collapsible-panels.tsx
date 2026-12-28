@@ -247,7 +247,23 @@ export function DashboardCollapsiblePanels({
                 </div>
 
                 <div className="space-y-3">
-                  {visibleMaterials.map((mat) => (
+                  {visibleMaterials.map((mat) => {
+                    let totalRemLen = new Decimal(0);
+                    let totalRemW = new Decimal(0);
+                    let hasRemLen = false;
+                    let hasRemW = false;
+                    for (const r of mat.activeRolls) {
+                      if (r.remaining_length_ft != null) {
+                        totalRemLen = totalRemLen.plus(r.remaining_length_ft);
+                        hasRemLen = true;
+                      }
+                      if (r.remaining_weight_g != null) {
+                        totalRemW = totalRemW.plus(r.remaining_weight_g);
+                        hasRemW = true;
+                      }
+                    }
+
+                    return (
                     <div
                       key={mat.id}
                       className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5]/60 overflow-hidden"
@@ -259,13 +275,13 @@ export function DashboardCollapsiblePanels({
                           </span>
                           {mat.pipe_name}
                         </div>
-                        {mat.remaining_length_ft != null && (
+                        {(hasRemLen || hasRemW) && (
                           <span className="text-[11px] font-mono text-emerald-700 font-semibold">
-                            Total Remaining: {formatLengthFt(mat.remaining_length_ft, precision)} (
-                            {mat.remaining_weight_g != null
-                              ? formatWeightG(mat.remaining_weight_g)
-                              : '—'}
-                            )
+                            Total Remaining:{' '}
+                            {hasRemLen ? formatLengthFt(totalRemLen.toFixed(4), precision) : '—'}
+                            {' ('}
+                            {hasRemW ? formatWeightG(totalRemW.toFixed(4)) : '—'}
+                            {')'}
                           </span>
                         )}
                       </div>
@@ -320,7 +336,8 @@ export function DashboardCollapsiblePanels({
                         </table>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
