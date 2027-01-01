@@ -1,4 +1,5 @@
-import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { DEFAULT_APP_SETTINGS, hasEmployeePermission, hasOperatorPermission, requireAuth } from '@/lib/supabase/auth';
 import { createClient, isServerSupabaseConfigured } from '@/lib/supabase/server';
 import type { IssueTransaction, ReturnTransaction } from '@/lib/supabase/types';
 import { ReportsClient } from '@/components/reports/reports-client';
@@ -9,7 +10,7 @@ export default async function ReportsPage() {
   const supabase = configured ? await createClient() : null;
 
   const [ctx, issRes, retRes] = await Promise.all([
-    requireAuth(['admin', 'operator', 'viewer']),
+    requireAuth(['admin', 'operator', 'viewer', 'employee']),
     supabase
       ? supabase
           .from('issue_transactions')
@@ -29,6 +30,16 @@ export default async function ReportsPage() {
   ]);
 
   const settings = ctx?.settings || DEFAULT_APP_SETTINGS;
+  if (ctx.profile.role === 'operator' && !hasOperatorPermission(ctx, 'showReports')) {
+    redirect('/');
+  }
+  if (ctx.profile.role === 'employee' && !hasEmployeePermission(ctx, 'showReports')) {
+    redirect('/calculator');
+  }
+  const canExportReports =
+    ctx.profile.role === 'admin' ||
+    ctx.profile.role === 'viewer' ||
+    (ctx.profile.role === 'operator' && hasOperatorPermission(ctx, 'canExportReports'));
   const issues = issRes.data || [];
   const returns = retRes.data || [];
 
@@ -50,6 +61,7 @@ export default async function ReportsPage() {
           issues={issues}
           returns={returns}
           precision={settings.display_precision_ft}
+          canExport={canExportReports}
         />
       </FadeInSlide>
     </div>

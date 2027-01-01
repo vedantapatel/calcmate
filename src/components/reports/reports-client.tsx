@@ -17,12 +17,14 @@ interface ReportsClientProps {
   issues: IssueTransaction[];
   returns: ReturnTransaction[];
   precision: number;
+  canExport?: boolean;
 }
 
 export function ReportsClient({
   issues,
   returns,
   precision,
+  canExport = true,
 }: ReportsClientProps) {
   const [period, setPeriod] = useState<'all' | 'today' | '7d' | '30d' | 'custom'>('all');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('all');
@@ -375,16 +377,18 @@ export function ReportsClient({
             </>
           )}
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={exportSummaryCsv}>
-            <Download className="h-4 w-4" />
-            Export CSV
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => window.print()}>
-            <Printer className="h-4 w-4" />
-            Print Report
-          </Button>
-        </div>
+        {canExport && (
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={exportSummaryCsv}>
+              <Download className="h-4 w-4" />
+              Export CSV
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => window.print()}>
+              <Printer className="h-4 w-4" />
+              Print Report
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="grid sm:grid-cols-3 gap-4">

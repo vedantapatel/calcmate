@@ -1,4 +1,5 @@
-import { getAuthContext, DEFAULT_APP_SETTINGS } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { getAuthContext, DEFAULT_APP_SETTINGS, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { getPipesWithActiveCalibration } from '@/lib/supabase/queries';
 import { CopperCalculator } from '@/components/calculator/copper-calculator';
 import { FadeInSlide } from '@/components/ui/motion-primitives';
@@ -10,6 +11,13 @@ export default async function CalculatorPage() {
   ]);
 
   const settings = ctx?.settings || DEFAULT_APP_SETTINGS;
+  const uiConfig = resolveUiAccessConfig(settings.ui_access_config);
+  if (ctx?.profile.role === 'employee' && !uiConfig.employeeAccess.showCalculator) {
+    if (uiConfig.employeeAccess.showMyHistory) redirect('/my-history');
+    if (uiConfig.employeeAccess.showSites) redirect('/sites');
+    if (uiConfig.employeeAccess.showDashboard) redirect('/');
+    redirect('/reports');
+  }
   const canIssue = ctx ? ['admin', 'operator'].includes(ctx.profile.role) : false;
   const canManagePipes = !ctx || ctx.profile.role === 'admin';
 

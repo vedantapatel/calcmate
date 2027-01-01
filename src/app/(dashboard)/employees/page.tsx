@@ -1,4 +1,5 @@
-import { requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { hasOperatorPermission, requireAuth } from '@/lib/supabase/auth';
 import { getAllEmployees, getAllUserProfiles } from '@/lib/supabase/queries';
 import {
   TeamManagementClient,
@@ -12,8 +13,15 @@ export default async function EmployeesPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const ctx = await requireAuth(['admin', 'operator', 'viewer']);
+  if (ctx.profile.role === 'operator' && !hasOperatorPermission(ctx, 'showEmployees')) {
+    redirect('/');
+  }
   const isAdmin = ctx.profile.role === 'admin';
-  const canEditEmployees = ['admin', 'operator'].includes(ctx.profile.role);
+  const canAddEmployee = hasOperatorPermission(ctx, 'canAddEmployee');
+  const canEditEmployee = hasOperatorPermission(ctx, 'canEditEmployee');
+  const canToggleEmployeeStatus = hasOperatorPermission(ctx, 'canToggleEmployeeStatus');
+  const canDeleteEmployee = hasOperatorPermission(ctx, 'canDeleteEmployee');
+  const canEditEmployees = canAddEmployee || canEditEmployee || canToggleEmployeeStatus;
 
   const [employees, users, params] = await Promise.all([
     getAllEmployees(),
@@ -44,6 +52,10 @@ export default async function EmployeesPage({
         <TeamManagementClient
           initialEmployees={employees}
           canEditEmployees={canEditEmployees}
+          canAddEmployee={canAddEmployee}
+          canEditEmployee={canEditEmployee}
+          canToggleEmployeeStatus={canToggleEmployeeStatus}
+          canDeleteEmployee={canDeleteEmployee}
           isAdmin={isAdmin}
           initialUsers={users}
           currentUserId={ctx.userId}

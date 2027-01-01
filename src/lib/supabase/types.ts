@@ -22,20 +22,62 @@ export interface UiAccessConfig {
     showRecentTransactions: boolean;
   };
   employeeAccess: {
+    showDashboard: boolean;
     showCalculator: boolean;
     showMyHistory: boolean;
-    allowReturnRequest: boolean;
     showSites: boolean;
+    showReports: boolean;
+    allowReturnRequest: boolean;
+    showHistorySummaryCards: boolean;
+    showHistoryFilters: boolean;
+    canExportHistory: boolean;
+    canAddSite: boolean;
+    showSiteReturnRequests: boolean;
   };
   operatorAccess: {
+    // Page & Navigation Visibility
     showDashboard: boolean;
     showSites: boolean;
     showTransactions: boolean;
     showEmployees: boolean;
     showReports: boolean;
     canManagePipes: boolean;
+    showAuditLogs: boolean;
+    // Issue & Return Entries
+    canIssueMaterial: boolean;
+    canReturnMaterial: boolean;
+    canEditIssueEntry: boolean;
+    canEditReturnEntry: boolean;
+    canDeleteIssueEntry: boolean;
+    canReverseTransaction: boolean;
+    canToggleIssueCompletion: boolean;
+    canReviewReturnRequests: boolean;
+    // Sites Management
+    canAddSite: boolean;
+    canToggleSiteStatus: boolean;
+    canDeleteSite: boolean;
+    // Employees Management
+    canAddEmployee: boolean;
+    canEditEmployee: boolean;
+    canToggleEmployeeStatus: boolean;
+    canDeleteEmployee: boolean;
+    // Materials, Calibrations & Rolls
+    canAddPipe: boolean;
+    canEditPipe: boolean;
+    canTogglePipeStatus: boolean;
+    canDeletePipe: boolean;
+    canManageCalibrations: boolean;
+    canAddRoll: boolean;
+    canEditRoll: boolean;
+    canToggleRollStatus: boolean;
+    canDeleteRoll: boolean;
+    // Reports
+    canExportReports: boolean;
   };
 }
+
+export type OperatorPermission = keyof UiAccessConfig['operatorAccess'];
+export type EmployeePermission = keyof UiAccessConfig['employeeAccess'];
 
 export interface AppSettings {
   id: number;

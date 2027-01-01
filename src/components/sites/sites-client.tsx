@@ -54,6 +54,20 @@ import { IssueClient } from '@/components/transactions/issue-client';
 import { ReturnClient } from '@/components/transactions/return-client';
 import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
+interface SitePermissions {
+  canAddSite: boolean;
+  canToggleSiteStatus: boolean;
+  canDeleteSite: boolean;
+  canIssueMaterial: boolean;
+  canReturnMaterial: boolean;
+  canEditIssueEntry: boolean;
+  canEditReturnEntry: boolean;
+  canDeleteIssueEntry: boolean;
+  canToggleIssueCompletion: boolean;
+  canReviewReturnRequests: boolean;
+  showReturnRequests: boolean;
+}
+
 interface SitesClientProps {
   initialSites: Site[];
   employees: Employee[];
@@ -68,6 +82,7 @@ interface SitesClientProps {
   requireRollSelection?: boolean;
   canTransact: boolean;
   isAdmin?: boolean;
+  permissions?: Partial<SitePermissions>;
 }
 
 export function SitesClient({
@@ -84,7 +99,19 @@ export function SitesClient({
   requireRollSelection = false,
   canTransact,
   isAdmin = false,
+  permissions,
 }: SitesClientProps) {
+  const allowAddSite = permissions?.canAddSite ?? canTransact;
+  const allowToggleSiteStatus = permissions?.canToggleSiteStatus ?? isAdmin;
+  const allowDeleteSite = permissions?.canDeleteSite ?? canTransact;
+  const allowIssue = permissions?.canIssueMaterial ?? canTransact;
+  const allowReturn = permissions?.canReturnMaterial ?? canTransact;
+  const allowEditIssue = permissions?.canEditIssueEntry ?? isAdmin;
+  const allowEditReturn = permissions?.canEditReturnEntry ?? isAdmin;
+  const allowDeleteIssue = permissions?.canDeleteIssueEntry ?? canTransact;
+  const allowToggleCompletion = permissions?.canToggleIssueCompletion ?? (canTransact || isAdmin);
+  const allowReviewReturnRequests = permissions?.canReviewReturnRequests ?? canTransact;
+  const showReturnRequests = permissions?.showReturnRequests ?? true;
   const router = useRouter();
   const [addedSites, setAddedSites] = useState<Site[]>([]);
   const [siteStatusOverrides, setSiteStatusOverrides] = useState<
@@ -683,7 +710,7 @@ export function SitesClient({
               <CardTitle className="text-base">
                 Open Sites ({openSiteNames.length})
               </CardTitle>
-              {canTransact && (
+              {allowAddSite && (
                 <Button size="sm" onClick={() => setAddSiteOpen(true)}>
                   <Plus className="h-3.5 w-3.5" />
                   Add Site
@@ -753,7 +780,7 @@ export function SitesClient({
                         )}
                       </div>
                     </button>
-                    {canTransact && (
+                    {allowDeleteSite && (
                       <button
                         type="button"
                         title={`Delete site ${s.name}`}
@@ -808,29 +835,29 @@ export function SitesClient({
                       Site-wise material calculation, direct issue/return, and pending/complete status
                     </CardDescription>
                   </div>
-                  {(canTransact || isAdmin) && (
+                  {(allowIssue || allowReturn || allowToggleSiteStatus) && (
                     <div className="flex flex-wrap items-center gap-2">
-                      {canTransact && (
-                        <>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => setDirectModal('issue')}
-                          >
-                            <ArrowUpRight className="h-4 w-4" />
-                            Direct Issue to Site
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setDirectModal('return')}
-                          >
-                            <RotateCcw className="h-4 w-4" />
-                            Direct Return from Site
-                          </Button>
-                        </>
+                      {allowIssue && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => setDirectModal('issue')}
+                        >
+                          <ArrowUpRight className="h-4 w-4" />
+                          Direct Issue to Site
+                        </Button>
                       )}
-                      {isAdmin && (
+                      {allowReturn && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setDirectModal('return')}
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                          Direct Return from Site
+                        </Button>
+                      )}
+                      {allowToggleSiteStatus && (
                         <Button
                           type="button"
                           variant="outline"
@@ -1156,7 +1183,7 @@ export function SitesClient({
               </Card>
 
               {/* Employee Return Requests for this Site */}
-              {siteReturnRequests.length > 0 && (
+              {showReturnRequests && siteReturnRequests.length > 0 && (
                 <Card>
                   <CardHeader className="border-b border-[#E7E2DA]">
                     <CardTitle className="text-base flex items-center gap-2">
@@ -1184,7 +1211,7 @@ export function SitesClient({
                             <th className="px-4 py-2.5 font-semibold text-right">Return Amount</th>
                             <th className="px-4 py-2.5 font-semibold">Notes</th>
                             <th className="px-4 py-2.5 font-semibold">Status</th>
-                            {canTransact && (
+                            {allowReviewReturnRequests && (
                               <th className="px-4 py-2.5 font-semibold text-right">Action</th>
                             )}
                           </tr>
@@ -1232,7 +1259,7 @@ export function SitesClient({
                                   </Badge>
                                 )}
                               </td>
-                              {canTransact && (
+                              {allowReviewReturnRequests && (
                                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                                   {req.status === 'pending' ? (
                                     <div className="inline-flex items-center gap-1.5">
@@ -1299,9 +1326,9 @@ export function SitesClient({
                             <th className="px-4 py-3 font-semibold text-right">Issue</th>
                             <th className="px-4 py-3 font-semibold text-right">Return</th>
                             <th className="px-4 py-3 font-semibold">Status</th>
-                            {(isAdmin || canTransact) && (
+                            {(allowEditIssue || allowDeleteIssue) && (
                               <th className="px-4 py-3 font-semibold text-right">
-                                {isAdmin ? 'Action' : 'Delete'}
+                                {allowEditIssue ? 'Action' : 'Delete'}
                               </th>
                             )}
                           </tr>
@@ -1353,7 +1380,7 @@ export function SitesClient({
                               <td className="px-4 py-3">
                                 {row.entryStatus === 'reversed' ? (
                                   <Badge variant="danger">Reversed</Badge>
-                                ) : canTransact || isAdmin ? (
+                                ) : allowToggleCompletion ? (
                                   <button
                                     type="button"
                                     title={
@@ -1390,10 +1417,10 @@ export function SitesClient({
                                   <Badge variant="success">Complete</Badge>
                                 )}
                               </td>
-                              {(isAdmin || canTransact) && (
+                              {(allowEditIssue || allowDeleteIssue) && (
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   <div className="inline-flex items-center gap-1">
-                                    {isAdmin && row.status !== 'reversed' && (
+                                    {allowEditIssue && row.status !== 'reversed' && (
                                       <button
                                         type="button"
                                         title={`Edit entry ${row.txNumber}`}
@@ -1409,7 +1436,7 @@ export function SitesClient({
                                         <Edit3 className="h-3.5 w-3.5" />
                                       </button>
                                     )}
-                                    {canTransact && (
+                                    {allowDeleteIssue && (
                                       <button
                                         type="button"
                                         title={`Delete entry ${row.txNumber}`}
@@ -1461,7 +1488,7 @@ export function SitesClient({
                             <th className="px-4 py-3 font-semibold">Material</th>
                             <th className="px-4 py-3 font-semibold text-right">Returned</th>
                             <th className="px-4 py-3 font-semibold">Notes</th>
-                            {isAdmin && (
+                            {allowEditReturn && (
                               <th className="px-4 py-3 font-semibold text-right">Action</th>
                             )}
                           </tr>
@@ -1495,7 +1522,7 @@ export function SitesClient({
                               <td className="px-4 py-3 text-xs text-slate-500">
                                 {ret.notes || '—'}
                               </td>
-                              {isAdmin && (
+                              {allowEditReturn && (
                                 <td className="px-4 py-3 text-right whitespace-nowrap">
                                   {ret.status !== 'reversed' ? (
                                     <button
@@ -1563,7 +1590,7 @@ export function SitesClient({
                     Closed Sites ({closedSiteNames.length})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {isAdmin
+                    {allowToggleSiteStatus
                       ? 'Re-open any closed site to restore it to the active Sites list'
                       : 'List of closed sites'}
                   </p>
@@ -1633,7 +1660,7 @@ export function SitesClient({
                           </p>
                         )}
                       </button>
-                      {isAdmin && (
+                      {allowToggleSiteStatus && (
                         <Button
                           type="button"
                           variant="outline"

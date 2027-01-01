@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { assertServerRole } from '@/lib/supabase/auth';
+import { assertOperatorPermission, assertServerRole } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { calculateCopperLength, toGrams } from '@/lib/calc/copper';
 import {
@@ -23,7 +23,7 @@ export async function createIssueTransactionAction(
   raw: unknown
 ): Promise<ActionResult<IssueTransaction>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canIssueMaterial');
     const parsed = issueTransactionSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid issue payload' };
@@ -293,7 +293,7 @@ export async function createReturnTransactionAction(
   raw: unknown
 ): Promise<ActionResult<ReturnTransaction>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canReturnMaterial');
     const parsed = returnTransactionSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid return payload' };
@@ -401,7 +401,7 @@ export async function reverseTransactionAction(
   reason: string
 ): Promise<ActionResult<Record<string, unknown>>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canReverseTransaction');
     if (!reason || reason.trim().length < 3) {
       return { ok: false, error: 'Please provide a clear reversal reason (min 3 chars).' };
     }
@@ -440,7 +440,7 @@ export async function deleteIssueEntryAction(
   issueId: string
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canDeleteIssueEntry');
     if (!issueId) {
       return { ok: false, error: 'Entry ID is required.' };
     }
@@ -628,7 +628,7 @@ export async function reviewEmployeeReturnRequestAction(
   rejectionReason?: string
 ): Promise<ActionResult<EmployeeReturnRequest>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canReviewReturnRequests');
     const supabase = await createClient();
 
     const { data: req } = await supabase
@@ -733,7 +733,7 @@ export async function updateIssueEntryAction(
   raw: unknown
 ): Promise<ActionResult<IssueTransaction>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canEditIssueEntry');
     const parsed = updateIssueEntrySchema.safeParse(raw);
     if (!parsed.success) {
       return {
@@ -1017,7 +1017,7 @@ export async function updateReturnEntryAction(
   raw: unknown
 ): Promise<ActionResult<ReturnTransaction>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canEditReturnEntry');
     const parsed = updateReturnEntrySchema.safeParse(raw);
     if (!parsed.success) {
       return {
@@ -1122,7 +1122,7 @@ export async function toggleIssueCompletionAction(
   markCompleted: boolean
 ): Promise<ActionResult<IssueTransaction>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canToggleIssueCompletion');
     const supabase = await createClient();
 
     const { data, error } = await supabase

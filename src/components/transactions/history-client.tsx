@@ -38,6 +38,11 @@ interface HistoryClientProps {
   precision: number;
   isAdmin: boolean;
   canTransact?: boolean;
+  canIssueMaterial?: boolean;
+  canEditIssueEntry?: boolean;
+  canEditReturnEntry?: boolean;
+  canDeleteIssueEntry?: boolean;
+  canToggleIssueCompletion?: boolean;
   onMakeIssue?: () => void;
 }
 
@@ -52,8 +57,19 @@ export function HistoryClient({
   precision,
   isAdmin,
   canTransact = false,
+  canIssueMaterial,
+  canEditIssueEntry,
+  canEditReturnEntry,
+  canDeleteIssueEntry,
+  canToggleIssueCompletion,
   onMakeIssue,
 }: HistoryClientProps) {
+  const allowEditIssue = canEditIssueEntry ?? isAdmin;
+  const allowEditReturn = canEditReturnEntry ?? isAdmin;
+  const allowDeleteIssue = canDeleteIssueEntry ?? isAdmin;
+  const allowToggleCompletion = canToggleIssueCompletion ?? (canTransact || isAdmin);
+  const hasRowActions = allowEditIssue || allowDeleteIssue;
+  void canIssueMaterial;
   const router = useRouter();
   const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
   const [editedMap, setEditedMap] = useState<Record<string, IssueTransaction>>({});
@@ -600,7 +616,7 @@ export function HistoryClient({
                     <th className="px-4 py-3 font-semibold text-right">Issue</th>
                     <th className="px-4 py-3 font-semibold text-right">Return</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
-                    {isAdmin && <th className="px-4 py-3 font-semibold text-right no-print">Action</th>}
+                    {hasRowActions && <th className="px-4 py-3 font-semibold text-right no-print">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E7E2DA]">
@@ -643,7 +659,7 @@ export function HistoryClient({
                                 {formatWeightG(row.returnedWeightG)}
                               </p>
                             </div>
-                            {isAdmin && (returnsByIssue.get(row.id)?.[0] || null) && (
+                            {allowEditReturn && (returnsByIssue.get(row.id)?.[0] || null) && (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -666,7 +682,7 @@ export function HistoryClient({
                       <td className="px-4 py-3">
                         {row.entryStatus === 'reversed' ? (
                           <Badge variant="danger">Reversed</Badge>
-                        ) : canTransact || isAdmin ? (
+                        ) : allowToggleCompletion ? (
                           <button
                             type="button"
                             title={
@@ -703,10 +719,10 @@ export function HistoryClient({
                           <Badge variant="success">Complete</Badge>
                         )}
                       </td>
-                      {isAdmin && (
+                      {hasRowActions && (
                         <td className="px-4 py-3 text-right no-print whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
-                            {row.status !== 'reversed' && (
+                            {allowEditIssue && row.status !== 'reversed' && (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -721,23 +737,25 @@ export function HistoryClient({
                                 <Edit3 className="h-3.5 w-3.5" />
                               </Button>
                             )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Delete ${row.txNumber}`}
-                              title="Delete entry"
-                              onClick={() => {
-                                setDeleteError(null);
-                                setDeletingTarget({
-                                  id: row.id,
-                                  txNumber: row.txNumber,
-                                  employeeName: row.employeeName,
-                                });
-                              }}
-                              className="h-7 w-7 p-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
+                            {allowDeleteIssue && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Delete ${row.txNumber}`}
+                                title="Delete entry"
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setDeletingTarget({
+                                    id: row.id,
+                                    txNumber: row.txNumber,
+                                    employeeName: row.employeeName,
+                                  });
+                                }}
+                                className="h-7 w-7 p-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                              >
+                                <X className="h-4 w-4" />
+                              </Button>
+                            )}
                           </div>
                         </td>
                       )}

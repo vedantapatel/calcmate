@@ -33,16 +33,16 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Dashboard', href: '/', icon: LayoutDashboard, roles: ['admin', 'operator', 'viewer', 'employee'] },
   { label: 'Calculator', href: '/calculator', icon: Calculator, roles: ['employee'] },
   { label: 'Site Data', href: '/sites', icon: MapPin, roles: ['admin', 'operator', 'viewer', 'employee'] },
   { label: 'My History', href: '/my-history', icon: History, roles: ['employee'] },
   { label: 'Material Issue & Return', href: '/transactions', icon: ArrowLeftRight, roles: ['admin', 'operator', 'viewer'] },
   { label: 'Employees & Users', href: '/employees', icon: Users, roles: ['admin', 'operator', 'viewer'] },
   { label: 'Materials & Rolls', href: '/pipes', icon: Wrench, roles: ['admin', 'operator'] },
-  { label: 'Reports', href: '/reports', icon: BarChart3, roles: ['admin', 'operator', 'viewer'] },
+  { label: 'Reports', href: '/reports', icon: BarChart3, roles: ['admin', 'operator', 'viewer', 'employee'] },
   { label: 'Settings', href: '/settings', icon: Settings, roles: ['admin'] },
-  { label: 'Audit Logs', href: '/audit-logs', icon: FileText, roles: ['admin'] },
+  { label: 'Audit Logs', href: '/audit-logs', icon: FileText, roles: ['admin', 'operator'] },
 ];
 
 const ACCENT_HEX: Record<AdminAccentTheme, string> = {
@@ -164,9 +164,11 @@ export function AppShell({ children, businessName, profile, uiConfig }: AppShell
     if (!uiConfig) return true;
 
     if (profile.role === 'employee') {
+      if (item.href === '/') return uiConfig.employeeAccess.showDashboard;
       if (item.href === '/calculator') return uiConfig.employeeAccess.showCalculator;
       if (item.href === '/my-history') return uiConfig.employeeAccess.showMyHistory;
       if (item.href === '/sites') return uiConfig.employeeAccess.showSites;
+      if (item.href === '/reports') return uiConfig.employeeAccess.showReports;
     }
 
     if (profile.role === 'operator') {
@@ -176,6 +178,7 @@ export function AppShell({ children, businessName, profile, uiConfig }: AppShell
       if (item.href === '/employees') return uiConfig.operatorAccess.showEmployees;
       if (item.href === '/reports') return uiConfig.operatorAccess.showReports;
       if (item.href === '/pipes') return uiConfig.operatorAccess.canManagePipes;
+      if (item.href === '/audit-logs') return uiConfig.operatorAccess.showAuditLogs;
     }
 
     return true;

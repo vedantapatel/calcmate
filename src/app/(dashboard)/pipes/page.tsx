@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { DEFAULT_APP_SETTINGS, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
+import { DEFAULT_APP_SETTINGS, hasOperatorPermission, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { getPipesWithActiveCalibration } from '@/lib/supabase/queries';
 import { createClient } from '@/lib/supabase/server';
 import type { PipeCalibrationRevision } from '@/lib/supabase/types';
@@ -41,6 +41,17 @@ export default async function PipesPage() {
           initialPipes={pipesWithStock}
           initialRevisions={revisions || []}
           timezone={ctx.settings.timezone || DEFAULT_APP_SETTINGS.timezone}
+          permissions={{
+            canAddPipe: hasOperatorPermission(ctx, 'canAddPipe'),
+            canEditPipe: hasOperatorPermission(ctx, 'canEditPipe'),
+            canTogglePipeStatus: hasOperatorPermission(ctx, 'canTogglePipeStatus'),
+            canDeletePipe: hasOperatorPermission(ctx, 'canDeletePipe'),
+            canManageCalibrations: hasOperatorPermission(ctx, 'canManageCalibrations'),
+            canAddRoll: hasOperatorPermission(ctx, 'canAddRoll'),
+            canEditRoll: hasOperatorPermission(ctx, 'canEditRoll'),
+            canToggleRollStatus: hasOperatorPermission(ctx, 'canToggleRollStatus'),
+            canDeleteRoll: hasOperatorPermission(ctx, 'canDeleteRoll'),
+          }}
         />
       </FadeInSlide>
     </div>

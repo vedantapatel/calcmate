@@ -1,7 +1,12 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { assertServerRole } from '@/lib/supabase/auth';
+import {
+  assertOperatorPermission,
+  assertServerRole,
+  hasEmployeePermission,
+  hasOperatorPermission,
+} from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { siteSchema } from '@/lib/validations/schemas';
 import type { Site } from '@/lib/supabase/types';
@@ -9,7 +14,17 @@ import type { ActionResult } from './employees';
 
 export async function createSiteAction(raw: unknown): Promise<ActionResult<Site>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertServerRole(['admin', 'operator', 'employee']);
+    const allowed =
+      ctx.profile.role === 'employee'
+        ? hasEmployeePermission(ctx, 'canAddSite')
+        : hasOperatorPermission(ctx, 'canAddSite');
+    if (!allowed) {
+      return {
+        ok: false,
+        error: 'You do not have permission to add sites. Ask an admin to enable it in Settings.',
+      };
+    }
     const parsed = siteSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid site data' };
@@ -60,7 +75,7 @@ export async function deleteSiteAction(
   siteName: string
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertServerRole(['admin', 'operator']);
+    await assertOperatorPermission('canDeleteSite');
     const trimmed = siteName.trim();
     if (!trimmed) {
       return { ok: false, error: 'Site name is required.' };
@@ -94,7 +109,7 @@ export async function deleteSiteEntryAction(
   issueId: string
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertServerRole(['admin', 'operator']);
+    await assertOperatorPermission('canDeleteIssueEntry');
     if (!issueId) {
       return { ok: false, error: 'Entry ID is required.' };
     }
@@ -128,7 +143,7 @@ export async function toggleSiteStatusAction(
   nextStatus: 'active' | 'inactive'
 ): Promise<ActionResult<Site>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canToggleSiteStatus');
     const trimmed = siteName.trim();
     if (!trimmed) {
       return { ok: false, error: 'Site name is required.' };

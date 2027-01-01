@@ -32,6 +32,12 @@ interface MaterialTransactionsClientProps {
   precision: number;
   requireRollSelection?: boolean;
   canTransact: boolean;
+  canIssueMaterial?: boolean;
+  canReturnMaterial?: boolean;
+  canEditIssueEntry?: boolean;
+  canEditReturnEntry?: boolean;
+  canDeleteIssueEntry?: boolean;
+  canToggleIssueCompletion?: boolean;
   isAdmin: boolean;
   initialType?: TransactionOperationType;
   initialIssueParams?: {
@@ -58,12 +64,20 @@ export function MaterialTransactionsClient({
   precision,
   requireRollSelection = false,
   canTransact,
+  canIssueMaterial,
+  canReturnMaterial,
+  canEditIssueEntry,
+  canEditReturnEntry,
+  canDeleteIssueEntry,
+  canToggleIssueCompletion,
   isAdmin,
   initialType = '',
   initialIssueParams,
 }: MaterialTransactionsClientProps) {
+  const allowIssue = canIssueMaterial ?? canTransact;
+  const allowReturn = canReturnMaterial ?? canTransact;
   const [operationType, setOperationType] = useState<TransactionOperationType>(
-    !canTransact ? 'history' : initialType
+    !allowIssue && !allowReturn ? 'history' : initialType
   );
 
   return (
@@ -87,11 +101,11 @@ export function MaterialTransactionsClient({
                 }
                 className="font-semibold"
               >
-                {canTransact && (
+                {(allowIssue || allowReturn) && (
                   <>
                     <option value="">-- Select Issued, Return, or History --</option>
-                    <option value="issue">Material Issued</option>
-                    <option value="return">Material Return</option>
+                    {allowIssue && <option value="issue">Material Issued</option>}
+                    {allowReturn && <option value="return">Material Return</option>}
                   </>
                 )}
                 <option value="history">History</option>
@@ -152,7 +166,7 @@ export function MaterialTransactionsClient({
           </motion.div>
         )}
 
-        {operationType === 'issue' && canTransact && (
+        {operationType === 'issue' && allowIssue && (
           <motion.div
             key="issue"
             initial={{ opacity: 0, y: 8 }}
@@ -172,7 +186,7 @@ export function MaterialTransactionsClient({
           </motion.div>
         )}
 
-        {operationType === 'return' && canTransact && (
+        {operationType === 'return' && allowReturn && (
           <motion.div
             key="return"
             initial={{ opacity: 0, y: 8 }}
@@ -210,7 +224,12 @@ export function MaterialTransactionsClient({
               precision={precision}
               isAdmin={isAdmin}
               canTransact={canTransact}
-              onMakeIssue={() => setOperationType('issue')}
+              canIssueMaterial={allowIssue}
+              canEditIssueEntry={canEditIssueEntry}
+              canEditReturnEntry={canEditReturnEntry}
+              canDeleteIssueEntry={canDeleteIssueEntry}
+              canToggleIssueCompletion={canToggleIssueCompletion}
+              onMakeIssue={allowIssue ? () => setOperationType('issue') : undefined}
             />
           </motion.div>
         )}

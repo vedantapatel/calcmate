@@ -45,17 +45,42 @@ import { ComboSuggestInput } from '@/components/ui/combo-suggest-input';
 import { Badge } from '@/components/ui/badge';
 import { formatDateTimeInTz, formatLengthFt, formatWeightG } from '@/lib/utils/format';
 
+interface PipesPermissions {
+  canAddPipe: boolean;
+  canEditPipe: boolean;
+  canTogglePipeStatus: boolean;
+  canDeletePipe: boolean;
+  canManageCalibrations: boolean;
+  canAddRoll: boolean;
+  canEditRoll: boolean;
+  canToggleRollStatus: boolean;
+  canDeleteRoll: boolean;
+}
+
 interface PipesClientProps {
   initialPipes: PipeWithActiveCalibration[];
   initialRevisions: PipeCalibrationRevision[];
   timezone: string;
+  permissions?: Partial<PipesPermissions>;
 }
 
 export function PipesClient({
   initialPipes,
   initialRevisions,
   timezone,
+  permissions,
 }: PipesClientProps) {
+  const perms: PipesPermissions = {
+    canAddPipe: permissions?.canAddPipe ?? true,
+    canEditPipe: permissions?.canEditPipe ?? true,
+    canTogglePipeStatus: permissions?.canTogglePipeStatus ?? true,
+    canDeletePipe: permissions?.canDeletePipe ?? true,
+    canManageCalibrations: permissions?.canManageCalibrations ?? true,
+    canAddRoll: permissions?.canAddRoll ?? true,
+    canEditRoll: permissions?.canEditRoll ?? true,
+    canToggleRollStatus: permissions?.canToggleRollStatus ?? true,
+    canDeleteRoll: permissions?.canDeleteRoll ?? true,
+  };
   const [pipes, setPipes] = useState<PipeWithActiveCalibration[]>(initialPipes);
   const [revisions, setRevisions] =
     useState<PipeCalibrationRevision[]>(initialRevisions);
@@ -672,10 +697,12 @@ export function PipesClient({
             className="pl-10"
           />
         </div>
-        <Button onClick={openCreatePipe}>
-          <Plus className="h-4 w-4" />
-          Add Material Specification
-        </Button>
+        {perms.canAddPipe && (
+          <Button onClick={openCreatePipe}>
+            <Plus className="h-4 w-4" />
+            Add Material Specification
+          </Button>
+        )}
       </div>
 
       <div className="grid gap-5">
@@ -761,44 +788,54 @@ export function PipesClient({
                     <Badge variant="default" className="text-[11px] font-mono">
                       Assigned: {new Date(pipe.assigned_at || pipe.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                     </Badge>
-                    <Button variant="outline" size="sm" onClick={() => openEditPipe(pipe)}>
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Edit
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={togglingPipeId === pipe.id}
-                      onClick={() => handleTogglePipeStatus(pipe)}
-                      className={
-                        pipe.status === 'active'
-                          ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
-                          : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
-                      }
-                    >
-                      <Power className="h-3.5 w-3.5" />
-                      {pipe.status === 'active' ? 'Deactivate' : 'Activate'}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setPipeDeleteError(null);
-                        setDeletingPipe(pipe);
-                      }}
-                      className="border-red-200 text-red-700 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => openRollModal(pipe)}>
-                      <Plus className="h-3.5 w-3.5" />
-                      Add Roll
-                    </Button>
-                    <Button variant="primary" size="sm" onClick={() => openCalModal(pipe)}>
-                      <Scale className="h-3.5 w-3.5" />
-                      New Calibration
-                    </Button>
+                    {perms.canEditPipe && (
+                      <Button variant="outline" size="sm" onClick={() => openEditPipe(pipe)}>
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Edit
+                      </Button>
+                    )}
+                    {perms.canTogglePipeStatus && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={togglingPipeId === pipe.id}
+                        onClick={() => handleTogglePipeStatus(pipe)}
+                        className={
+                          pipe.status === 'active'
+                            ? 'border-amber-300 text-amber-800 hover:bg-amber-50'
+                            : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                        }
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        {pipe.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </Button>
+                    )}
+                    {perms.canDeletePipe && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setPipeDeleteError(null);
+                          setDeletingPipe(pipe);
+                        }}
+                        className="border-red-200 text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </Button>
+                    )}
+                    {perms.canAddRoll && (
+                      <Button variant="outline" size="sm" onClick={() => openRollModal(pipe)}>
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Roll
+                      </Button>
+                    )}
+                    {perms.canManageCalibrations && (
+                      <Button variant="primary" size="sm" onClick={() => openCalModal(pipe)}>
+                        <Scale className="h-3.5 w-3.5" />
+                        New Calibration
+                      </Button>
+                    )}
                   </div>
                 </CardHeader>
 
@@ -845,7 +882,7 @@ export function PipesClient({
                                   <Badge variant="success">
                                     <Check className="h-3 w-3" /> Active
                                   </Badge>
-                                ) : (
+                                ) : perms.canManageCalibrations ? (
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -855,6 +892,8 @@ export function PipesClient({
                                     <History className="h-3 w-3" />
                                     Activate
                                   </Button>
+                                ) : (
+                                  <span className="text-slate-400">Inactive</span>
                                 )}
                               </td>
                             </tr>
@@ -871,16 +910,18 @@ export function PipesClient({
                         <Package className="h-3.5 w-3.5 text-[#B85D32]" />
                         Rolls ({(pipe.rolls || []).length})
                       </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openRollModal(pipe)}
-                        className="h-7 px-2 text-xs text-[#9F4D27] hover:bg-[#FDF3ED]"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Add Roll
-                      </Button>
+                      {perms.canAddRoll && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openRollModal(pipe)}
+                          className="h-7 px-2 text-xs text-[#9F4D27] hover:bg-[#FDF3ED]"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add Roll
+                        </Button>
+                      )}
                     </div>
                     {(pipe.rolls || []).length === 0 ? (
                       <div className="px-4 py-3 text-xs text-slate-500">
@@ -951,16 +992,18 @@ export function PipesClient({
                                 </td>
                                 <td className="px-4 py-2.5 text-right">
                                   <div className="inline-flex items-center justify-end gap-1">
-                                    <button
-                                      type="button"
-                                      title={`Edit roll ${roll.roll_name}`}
-                                      aria-label={`Edit roll ${roll.roll_name}`}
-                                      onClick={() => openEditRollModal(pipe, roll)}
-                                      className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:text-[#9F4D27] hover:bg-[#FDF3ED] transition-colors cursor-pointer"
-                                    >
-                                      <Edit3 className="h-3.5 w-3.5" />
-                                      Edit
-                                    </button>
+                                    {perms.canEditRoll && (
+                                      <button
+                                        type="button"
+                                        title={`Edit roll ${roll.roll_name}`}
+                                        aria-label={`Edit roll ${roll.roll_name}`}
+                                        onClick={() => openEditRollModal(pipe, roll)}
+                                        className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:text-[#9F4D27] hover:bg-[#FDF3ED] transition-colors cursor-pointer"
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5" />
+                                        Edit
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       title={`View history for ${roll.roll_name}`}
@@ -971,41 +1014,45 @@ export function PipesClient({
                                       <History className="h-3.5 w-3.5" />
                                       History
                                     </button>
-                                    <button
-                                      type="button"
-                                      title={
-                                        roll.status === 'inactive'
-                                          ? `Activate ${roll.roll_name}`
-                                          : `Deactivate ${roll.roll_name}`
-                                      }
-                                      aria-label={
-                                        roll.status === 'inactive'
-                                          ? `Activate ${roll.roll_name}`
-                                          : `Deactivate ${roll.roll_name}`
-                                      }
-                                      disabled={togglingRollId === roll.id}
-                                      onClick={() => handleToggleRollStatus(pipe.id, roll)}
-                                      className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 ${
-                                        roll.status === 'inactive'
-                                          ? 'text-emerald-700 hover:bg-emerald-50'
-                                          : 'text-amber-700 hover:bg-amber-50'
-                                      }`}
-                                    >
-                                      <Power className="h-3.5 w-3.5" />
-                                      {roll.status === 'inactive' ? 'Activate' : 'Deactivate'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      title={`Delete roll ${roll.roll_name}`}
-                                      aria-label={`Delete roll ${roll.roll_name}`}
-                                      disabled={deletingRollId === roll.id}
-                                      onClick={() =>
-                                        handleDeleteRoll(pipe.id, roll.id, roll.roll_name)
-                                      }
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-40"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
+                                    {perms.canToggleRollStatus && (
+                                      <button
+                                        type="button"
+                                        title={
+                                          roll.status === 'inactive'
+                                            ? `Activate ${roll.roll_name}`
+                                            : `Deactivate ${roll.roll_name}`
+                                        }
+                                        aria-label={
+                                          roll.status === 'inactive'
+                                            ? `Activate ${roll.roll_name}`
+                                            : `Deactivate ${roll.roll_name}`
+                                        }
+                                        disabled={togglingRollId === roll.id}
+                                        onClick={() => handleToggleRollStatus(pipe.id, roll)}
+                                        className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 ${
+                                          roll.status === 'inactive'
+                                            ? 'text-emerald-700 hover:bg-emerald-50'
+                                            : 'text-amber-700 hover:bg-amber-50'
+                                        }`}
+                                      >
+                                        <Power className="h-3.5 w-3.5" />
+                                        {roll.status === 'inactive' ? 'Activate' : 'Deactivate'}
+                                      </button>
+                                    )}
+                                    {perms.canDeleteRoll && (
+                                      <button
+                                        type="button"
+                                        title={`Delete roll ${roll.roll_name}`}
+                                        aria-label={`Delete roll ${roll.roll_name}`}
+                                        disabled={deletingRollId === roll.id}
+                                        onClick={() =>
+                                          handleDeleteRoll(pipe.id, roll.id, roll.roll_name)
+                                        }
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-40"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>

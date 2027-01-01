@@ -104,6 +104,9 @@ export default async function MyHistoryPage() {
         hideBackButton
         maxHistoryDays={maxHistoryDays}
         allowedViewMode={allowedViewMode}
+        showSummaryCards={!isEmployeeRole || uiConfig.employeeAccess.showHistorySummaryCards}
+        showFilters={!isEmployeeRole || uiConfig.employeeAccess.showHistoryFilters}
+        canExport={!isEmployeeRole || uiConfig.employeeAccess.canExportHistory}
       />
     </div>
   );

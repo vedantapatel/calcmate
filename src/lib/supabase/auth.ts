@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import { createClient, isServerSupabaseConfigured } from './server';
 import type {
   AppSettings,
+  EmployeePermission,
+  OperatorPermission,
   Organization,
   UiAccessConfig,
   UserProfile,
@@ -22,18 +24,57 @@ export const DEFAULT_UI_ACCESS_CONFIG: UiAccessConfig = {
     showRecentTransactions: true,
   },
   employeeAccess: {
+    showDashboard: false,
     showCalculator: true,
     showMyHistory: true,
-    allowReturnRequest: true,
     showSites: false,
+    showReports: false,
+    allowReturnRequest: true,
+    showHistorySummaryCards: true,
+    showHistoryFilters: true,
+    canExportHistory: true,
+    canAddSite: false,
+    showSiteReturnRequests: true,
   },
   operatorAccess: {
+    // Page & Navigation Visibility
     showDashboard: true,
     showSites: true,
     showTransactions: true,
     showEmployees: true,
     showReports: true,
     canManagePipes: false,
+    showAuditLogs: false,
+    // Issue & Return Entries
+    canIssueMaterial: true,
+    canReturnMaterial: true,
+    canEditIssueEntry: false,
+    canEditReturnEntry: false,
+    canDeleteIssueEntry: false,
+    canReverseTransaction: false,
+    canToggleIssueCompletion: true,
+    canReviewReturnRequests: true,
+    // Sites Management
+    canAddSite: true,
+    canToggleSiteStatus: false,
+    canDeleteSite: false,
+    // Employees Management
+    canAddEmployee: true,
+    canEditEmployee: true,
+    canToggleEmployeeStatus: true,
+    canDeleteEmployee: false,
+    // Materials, Calibrations & Rolls
+    canAddPipe: false,
+    canEditPipe: false,
+    canTogglePipeStatus: false,
+    canDeletePipe: false,
+    canManageCalibrations: false,
+    canAddRoll: false,
+    canEditRoll: false,
+    canToggleRollStatus: false,
+    canDeleteRoll: false,
+    // Reports
+    canExportReports: true,
   },
 };
 
@@ -177,4 +218,36 @@ export async function assertServerRole(allowedRoles: UserRole[]): Promise<AuthCo
     throw new Error('Insufficient permissions for this action');
   }
   return ctx;
+}
+
+export function hasOperatorPermission(
+  ctx: Pick<AuthContext, 'profile' | 'settings'>,
+  permission: OperatorPermission
+): boolean {
+  if (ctx.profile.role === 'admin') return true;
+  if (ctx.profile.role !== 'operator') return false;
+  const uiConfig = resolveUiAccessConfig(ctx.settings.ui_access_config);
+  return Boolean(uiConfig.operatorAccess[permission]);
+}
+
+export async function assertOperatorPermission(
+  permission: OperatorPermission
+): Promise<AuthContext> {
+  const ctx = await assertServerRole(['admin', 'operator']);
+  if (!hasOperatorPermission(ctx, permission)) {
+    throw new Error(
+      'You do not have permission for this action. Ask an admin to enable it in Settings.'
+    );
+  }
+  return ctx;
+}
+
+export function hasEmployeePermission(
+  ctx: Pick<AuthContext, 'profile' | 'settings'>,
+  permission: EmployeePermission
+): boolean {
+  if (ctx.profile.role === 'admin') return true;
+  if (ctx.profile.role !== 'employee') return false;
+  const uiConfig = resolveUiAccessConfig(ctx.settings.ui_access_config);
+  return Boolean(uiConfig.employeeAccess[permission]);
 }

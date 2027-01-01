@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { assertServerRole } from '@/lib/supabase/auth';
+import { assertOperatorPermission } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { employeeSchema } from '@/lib/validations/schemas';
 import type { Employee } from '@/lib/supabase/types';
@@ -14,7 +14,7 @@ export async function createEmployeeAction(
   raw: unknown
 ): Promise<ActionResult<Employee>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canAddEmployee');
     const parsed = employeeSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid employee data' };
@@ -68,7 +68,7 @@ export async function updateEmployeeAction(
   raw: unknown
 ): Promise<ActionResult<Employee>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canEditEmployee');
     const parsed = employeeSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid employee data' };
@@ -133,7 +133,7 @@ export async function toggleEmployeeStatusAction(
   nextStatus: 'active' | 'inactive'
 ): Promise<ActionResult<Employee>> {
   try {
-    const ctx = await assertServerRole(['admin', 'operator']);
+    const ctx = await assertOperatorPermission('canToggleEmployeeStatus');
     const supabase = await createClient();
 
     const { data: before } = await supabase
@@ -181,7 +181,7 @@ export async function deleteEmployeeAction(
   entryMode: 'anonymize' | 'delete_entries'
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canDeleteEmployee');
     const supabase = await createClient();
     const { error } = await supabase.rpc('admin_delete_employee', {
       p_employee_id: employeeId,

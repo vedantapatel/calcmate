@@ -32,6 +32,10 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 interface EmployeesClientProps {
   initialEmployees: Employee[];
   canEdit: boolean;
+  canAddEmployee?: boolean;
+  canEditEmployee?: boolean;
+  canToggleEmployeeStatus?: boolean;
+  canDeleteEmployee?: boolean;
   isAdmin?: boolean;
   users?: UserProfile[];
   onEmployeesChange?: React.Dispatch<React.SetStateAction<Employee[]>>;
@@ -40,10 +44,18 @@ interface EmployeesClientProps {
 export function EmployeesClient({
   initialEmployees,
   canEdit,
+  canAddEmployee,
+  canEditEmployee,
+  canToggleEmployeeStatus,
+  canDeleteEmployee,
   isAdmin = false,
   users = [],
   onEmployeesChange,
 }: EmployeesClientProps) {
+  const allowAdd = canAddEmployee ?? canEdit;
+  const allowEdit = canEditEmployee ?? canEdit;
+  const allowToggleStatus = canToggleEmployeeStatus ?? canEdit;
+  const allowDelete = canDeleteEmployee ?? isAdmin;
   const router = useRouter();
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
 
@@ -257,7 +269,7 @@ export function EmployeesClient({
           </Select>
         </div>
 
-        {canEdit && (
+        {allowAdd && (
           <Button onClick={openCreate}>
             <UserPlus className="h-4 w-4" />
             Add Employee
@@ -333,45 +345,45 @@ export function EmployeesClient({
                               History
                             </Button>
                           </Link>
-                          {canEdit && (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => openEdit(emp)}
-                                title="Edit Employee"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleToggleStatus(emp)}
-                                title={emp.status === 'active' ? 'Deactivate' : 'Activate'}
-                              >
-                                <Power
-                                  className={
-                                    emp.status === 'active'
-                                      ? 'h-3.5 w-3.5 text-amber-600'
-                                      : 'h-3.5 w-3.5 text-emerald-600'
-                                  }
-                                />
-                              </Button>
-                              {isAdmin && (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => {
-                                    setDeleteTarget(emp);
-                                    setDeleteEntryMode('anonymize');
-                                    setDeleteError(null);
-                                  }}
-                                  title="Permanently Delete Employee"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                                </Button>
-                              )}
-                            </>
+                          {allowEdit && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openEdit(emp)}
+                              title="Edit Employee"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {allowToggleStatus && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleToggleStatus(emp)}
+                              title={emp.status === 'active' ? 'Deactivate' : 'Activate'}
+                            >
+                              <Power
+                                className={
+                                  emp.status === 'active'
+                                    ? 'h-3.5 w-3.5 text-amber-600'
+                                    : 'h-3.5 w-3.5 text-emerald-600'
+                                }
+                              />
+                            </Button>
+                          )}
+                          {allowDelete && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setDeleteTarget(emp);
+                                setDeleteEntryMode('anonymize');
+                                setDeleteError(null);
+                              }}
+                              title="Permanently Delete Employee"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                            </Button>
                           )}
                         </div>
                       </td>

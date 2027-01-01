@@ -14,6 +14,10 @@ export type TeamTab = 'employees' | 'users';
 interface TeamManagementClientProps {
   initialEmployees: Employee[];
   canEditEmployees: boolean;
+  canAddEmployee?: boolean;
+  canEditEmployee?: boolean;
+  canToggleEmployeeStatus?: boolean;
+  canDeleteEmployee?: boolean;
   isAdmin: boolean;
   initialUsers?: UserProfile[];
   currentUserId?: string;
@@ -25,6 +29,10 @@ interface TeamManagementClientProps {
 export function TeamManagementClient({
   initialEmployees,
   canEditEmployees,
+  canAddEmployee,
+  canEditEmployee,
+  canToggleEmployeeStatus,
+  canDeleteEmployee,
   isAdmin,
   initialUsers = [],
   currentUserId = '',
@@ -132,6 +140,10 @@ export function TeamManagementClient({
             <EmployeesClient
               initialEmployees={employees}
               canEdit={canEditEmployees}
+              canAddEmployee={canAddEmployee}
+              canEditEmployee={canEditEmployee}
+              canToggleEmployeeStatus={canToggleEmployeeStatus}
+              canDeleteEmployee={canDeleteEmployee}
               isAdmin={isAdmin}
               users={users}
               onEmployeesChange={setEmployees}

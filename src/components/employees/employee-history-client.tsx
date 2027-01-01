@@ -29,6 +29,9 @@ interface EmployeeHistoryClientProps {
   hideBackButton?: boolean;
   maxHistoryDays?: number;
   allowedViewMode?: EmployeeHistoryViewMode;
+  showSummaryCards?: boolean;
+  showFilters?: boolean;
+  canExport?: boolean;
 }
 
 export function EmployeeHistoryClient({
@@ -40,6 +43,9 @@ export function EmployeeHistoryClient({
   hideBackButton = false,
   maxHistoryDays = 0,
   allowedViewMode = 'both',
+  showSummaryCards = true,
+  showFilters = true,
+  canExport = true,
 }: EmployeeHistoryClientProps) {
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'issue' | 'return'>('all');
@@ -411,19 +417,22 @@ export function EmployeeHistoryClient({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 no-print">
-          <Button variant="outline" size="sm" onClick={handleExportCsv}>
-            <Download className="h-4 w-4" />
-            Export CSV
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => window.print()}>
-            <Printer className="h-4 w-4" />
-            Print
-          </Button>
-        </div>
+        {canExport && (
+          <div className="flex items-center gap-2 no-print">
+            <Button variant="outline" size="sm" onClick={handleExportCsv}>
+              <Download className="h-4 w-4" />
+              Export CSV
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => window.print()}>
+              <Printer className="h-4 w-4" />
+              Print
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Sub-duration & History View Controls */}
+      {showFilters && (
       <Card className="no-print">
         <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -500,7 +509,9 @@ export function EmployeeHistoryClient({
           )}
         </CardContent>
       </Card>
+      )}
 
+      {showSummaryCards && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardContent className="p-4">
@@ -575,6 +586,7 @@ export function EmployeeHistoryClient({
           </CardContent>
         </Card>
       </div>
+      )}
 
       {(effectiveViewMode === 'both' || effectiveViewMode === 'site_wise') && (
         <Card>

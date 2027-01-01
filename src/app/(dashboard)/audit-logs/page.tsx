@@ -1,4 +1,5 @@
-import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { DEFAULT_APP_SETTINGS, hasOperatorPermission, requireAuth } from '@/lib/supabase/auth';
 import { getRecentAuditLogs } from '@/lib/supabase/queries';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -6,10 +7,11 @@ import { FadeInSlide } from '@/components/ui/motion-primitives';
 import { formatDateTimeInTz } from '@/lib/utils/format';
 
 export default async function AuditLogsPage() {
-  const [ctx, logs] = await Promise.all([
-    requireAuth(['admin']),
-    getRecentAuditLogs(100),
-  ]);
+  const ctx = await requireAuth(['admin', 'operator']);
+  if (!hasOperatorPermission(ctx, 'showAuditLogs')) {
+    redirect('/');
+  }
+  const logs = await getRecentAuditLogs(100);
 
   const timezone = ctx.settings.timezone || DEFAULT_APP_SETTINGS.timezone;
 

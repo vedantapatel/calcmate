@@ -27,10 +27,17 @@ const DEFAULT_UI_CONFIG: UiAccessConfig = {
     showRecentTransactions: true,
   },
   employeeAccess: {
+    showDashboard: false,
     showCalculator: true,
     showMyHistory: true,
-    allowReturnRequest: true,
     showSites: false,
+    showReports: false,
+    allowReturnRequest: true,
+    showHistorySummaryCards: true,
+    showHistoryFilters: true,
+    canExportHistory: true,
+    canAddSite: false,
+    showSiteReturnRequests: true,
   },
   operatorAccess: {
     showDashboard: true,
@@ -39,6 +46,32 @@ const DEFAULT_UI_CONFIG: UiAccessConfig = {
     showEmployees: true,
     showReports: true,
     canManagePipes: false,
+    showAuditLogs: false,
+    canIssueMaterial: true,
+    canReturnMaterial: true,
+    canEditIssueEntry: false,
+    canEditReturnEntry: false,
+    canDeleteIssueEntry: false,
+    canReverseTransaction: false,
+    canToggleIssueCompletion: true,
+    canReviewReturnRequests: true,
+    canAddSite: true,
+    canToggleSiteStatus: false,
+    canDeleteSite: false,
+    canAddEmployee: true,
+    canEditEmployee: true,
+    canToggleEmployeeStatus: true,
+    canDeleteEmployee: false,
+    canAddPipe: false,
+    canEditPipe: false,
+    canTogglePipeStatus: false,
+    canDeletePipe: false,
+    canManageCalibrations: false,
+    canAddRoll: false,
+    canEditRoll: false,
+    canToggleRollStatus: false,
+    canDeleteRoll: false,
+    canExportReports: true,
   },
 };
 
@@ -408,75 +441,315 @@ export function SettingsClient({ initialSettings }: { initialSettings: AppSettin
             </div>
 
             {/* Employee User Access */}
-            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                3. Employee User Visibility &amp; Access
-              </p>
-              <div className="grid sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-700">
-                {(
-                  [
-                    ['showCalculator', 'Allow Calculator Page (/calculator)'],
-                    ['showMyHistory', 'Allow My History Page (/my-history)'],
-                    ['allowReturnRequest', 'Allow Return Material Requests in My History'],
-                    ['showSites', 'Allow Site Data View (/sites)'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={uiConfig.employeeAccess[key]}
-                      onChange={(e) =>
-                        setUiConfig((prev) => ({
-                          ...prev,
-                          employeeAccess: {
-                            ...prev.employeeAccess,
-                            [key]: e.target.checked,
-                          },
-                        }))
-                      }
-                      className="h-4 w-4 rounded accent-[#B85D32]"
-                    />
-                    {label}
-                  </label>
-                ))}
+            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    3. Employee User Visibility &amp; Granular Access
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Control which pages, history sections, export options, and site actions an Employee account can see and use.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUiConfig((prev) => ({
+                        ...prev,
+                        employeeAccess: Object.fromEntries(
+                          Object.keys(prev.employeeAccess).map((k) => [k, true])
+                        ) as UiAccessConfig['employeeAccess'],
+                      }))
+                    }
+                    className="rounded-lg border border-[#E7E2DA] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Allow All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUiConfig((prev) => ({
+                        ...prev,
+                        employeeAccess: { ...DEFAULT_UI_CONFIG.employeeAccess },
+                      }))
+                    }
+                    className="rounded-lg border border-[#E7E2DA] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Reset Defaults
+                  </button>
+                </div>
               </div>
+
+              {(
+                [
+                  {
+                    group: 'Page & Menu Visibility',
+                    items: [
+                      ['showDashboard', 'Allow Dashboard Page (/)'],
+                      ['showCalculator', 'Allow Calculator Page (/calculator)'],
+                      ['showMyHistory', 'Allow My History Page (/my-history)'],
+                      ['showSites', 'Allow Site Data View (/sites)'],
+                      ['showReports', 'Allow Reports Page (/reports)'],
+                    ],
+                  },
+                  {
+                    group: 'My History & Return Requests',
+                    items: [
+                      ['allowReturnRequest', 'Allow Return Material Requests in My History'],
+                      ['showHistorySummaryCards', 'Show Summary Cards (Issued / Returned / Net)'],
+                      ['showHistoryFilters', 'Show Duration & View Filters in My History'],
+                      ['canExportHistory', 'Allow Export CSV & Print in My History'],
+                    ],
+                  },
+                  {
+                    group: 'Site Data Actions (/sites)',
+                    items: [
+                      ['canAddSite', 'Allow Employee to Add New Site'],
+                      ['showSiteReturnRequests', 'Show Return Requests Section on Site Data'],
+                    ],
+                  },
+                ] as ReadonlyArray<{
+                  group: string;
+                  items: ReadonlyArray<
+                    readonly [keyof UiAccessConfig['employeeAccess'], string]
+                  >;
+                }>
+              ).map(({ group, items }) => (
+                <div
+                  key={group}
+                  className="rounded-lg border border-[#E7E2DA] bg-white p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      {group}
+                    </p>
+                    <div className="flex items-center gap-2 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUiConfig((prev) => {
+                            const updated = { ...prev.employeeAccess };
+                            for (const [k] of items) updated[k] = true;
+                            return { ...prev, employeeAccess: updated };
+                          })
+                        }
+                        className="text-[#9F4D27] hover:underline cursor-pointer"
+                      >
+                        All
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUiConfig((prev) => {
+                            const updated = { ...prev.employeeAccess };
+                            for (const [k] of items) updated[k] = false;
+                            return { ...prev, employeeAccess: updated };
+                          })
+                        }
+                        className="text-slate-500 hover:underline cursor-pointer"
+                      >
+                        None
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2 text-xs font-medium text-slate-700">
+                    {items.map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={uiConfig.employeeAccess[key]}
+                          onChange={(e) =>
+                            setUiConfig((prev) => ({
+                              ...prev,
+                              employeeAccess: {
+                                ...prev.employeeAccess,
+                                [key]: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="h-4 w-4 rounded accent-[#B85D32]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* Operator Access */}
-            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                4. Operator Visibility &amp; Access
-              </p>
-              <div className="grid sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-700">
-                {(
-                  [
-                    ['showDashboard', 'Show Dashboard (/)'],
-                    ['showSites', 'Show Site Data (/sites)'],
-                    ['showTransactions', 'Show Material Issue & Return (/transactions)'],
-                    ['showEmployees', 'Show Employees (/employees)'],
-                    ['showReports', 'Show Reports (/reports)'],
-                    ['canManagePipes', 'Allow Materials & Rolls Management (/pipes)'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <label key={key} className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={uiConfig.operatorAccess[key]}
-                      onChange={(e) =>
-                        setUiConfig((prev) => ({
-                          ...prev,
-                          operatorAccess: {
-                            ...prev.operatorAccess,
-                            [key]: e.target.checked,
-                          },
-                        }))
-                      }
-                      className="h-4 w-4 rounded accent-[#B85D32]"
-                    />
-                    {label}
-                  </label>
-                ))}
+            <div className="rounded-xl border border-[#E7E2DA] bg-[#FAF8F5] p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    4. Operator Visibility &amp; Granular Permissions
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Control every page, add, edit, delete, status toggle, and entry action an Operator is eligible to perform.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUiConfig((prev) => ({
+                        ...prev,
+                        operatorAccess: Object.fromEntries(
+                          Object.keys(prev.operatorAccess).map((k) => [k, true])
+                        ) as UiAccessConfig['operatorAccess'],
+                      }))
+                    }
+                    className="rounded-lg border border-[#E7E2DA] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Allow All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUiConfig((prev) => ({
+                        ...prev,
+                        operatorAccess: { ...DEFAULT_UI_CONFIG.operatorAccess },
+                      }))
+                    }
+                    className="rounded-lg border border-[#E7E2DA] bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Reset Defaults
+                  </button>
+                </div>
               </div>
+
+              {(
+                [
+                  {
+                    group: 'Page & Menu Visibility',
+                    items: [
+                      ['showDashboard', 'Show Dashboard (/)'],
+                      ['showSites', 'Show Site Data (/sites)'],
+                      ['showTransactions', 'Show Material Issue & Return (/transactions)'],
+                      ['showEmployees', 'Show Employees (/employees)'],
+                      ['showReports', 'Show Reports (/reports)'],
+                      ['canManagePipes', 'Show Materials & Rolls Page (/pipes)'],
+                      ['showAuditLogs', 'Show Audit Logs (/audit-logs)'],
+                    ],
+                  },
+                  {
+                    group: 'Material Issue & Return Entries',
+                    items: [
+                      ['canIssueMaterial', 'Add / Create Material Issue Entry'],
+                      ['canReturnMaterial', 'Add / Record Material Return Entry'],
+                      ['canEditIssueEntry', 'Edit Existing Issue Entries'],
+                      ['canEditReturnEntry', 'Edit Existing Return Entries'],
+                      ['canDeleteIssueEntry', 'Delete Issue Entries'],
+                      ['canReverseTransaction', 'Reverse Issue / Return Transactions'],
+                      ['canToggleIssueCompletion', 'Mark Entries Pending / Complete'],
+                      ['canReviewReturnRequests', 'Verify / Reject Employee Return Requests'],
+                    ],
+                  },
+                  {
+                    group: 'Sites Management',
+                    items: [
+                      ['canAddSite', 'Add New Site'],
+                      ['canToggleSiteStatus', 'Close / Re-open Sites'],
+                      ['canDeleteSite', 'Delete Site & All Its Entries'],
+                    ],
+                  },
+                  {
+                    group: 'Employees Management',
+                    items: [
+                      ['canAddEmployee', 'Add New Employee'],
+                      ['canEditEmployee', 'Edit Employee Details'],
+                      ['canToggleEmployeeStatus', 'Activate / Deactivate Employee'],
+                      ['canDeleteEmployee', 'Permanently Delete Employee'],
+                    ],
+                  },
+                  {
+                    group: 'Materials, Calibrations & Rolls (/pipes)',
+                    items: [
+                      ['canAddPipe', 'Add New Material / Pipe Specification'],
+                      ['canEditPipe', 'Edit Material / Pipe Specification'],
+                      ['canTogglePipeStatus', 'Activate / Deactivate Material'],
+                      ['canDeletePipe', 'Permanently Delete Material'],
+                      ['canManageCalibrations', 'Add & Activate Calibration Revisions'],
+                      ['canAddRoll', 'Add New Material Roll'],
+                      ['canEditRoll', 'Edit Material Roll Details'],
+                      ['canToggleRollStatus', 'Activate / Deactivate Material Roll'],
+                      ['canDeleteRoll', 'Delete Material Roll'],
+                    ],
+                  },
+                  {
+                    group: 'Reports',
+                    items: [['canExportReports', 'Export CSV & Print Reports']],
+                  },
+                ] as ReadonlyArray<{
+                  group: string;
+                  items: ReadonlyArray<
+                    readonly [keyof UiAccessConfig['operatorAccess'], string]
+                  >;
+                }>
+              ).map(({ group, items }) => (
+                <div
+                  key={group}
+                  className="rounded-lg border border-[#E7E2DA] bg-white p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      {group}
+                    </p>
+                    <div className="flex items-center gap-2 text-[10px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUiConfig((prev) => {
+                            const updated = { ...prev.operatorAccess };
+                            for (const [k] of items) updated[k] = true;
+                            return { ...prev, operatorAccess: updated };
+                          })
+                        }
+                        className="text-[#9F4D27] hover:underline cursor-pointer"
+                      >
+                        All
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUiConfig((prev) => {
+                            const updated = { ...prev.operatorAccess };
+                            for (const [k] of items) updated[k] = false;
+                            return { ...prev, operatorAccess: updated };
+                          })
+                        }
+                        className="text-slate-500 hover:underline cursor-pointer"
+                      >
+                        None
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2 text-xs font-medium text-slate-700">
+                    {items.map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={uiConfig.operatorAccess[key]}
+                          onChange={(e) =>
+                            setUiConfig((prev) => ({
+                              ...prev,
+                              operatorAccess: {
+                                ...prev.operatorAccess,
+                                [key]: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="h-4 w-4 rounded accent-[#B85D32]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 

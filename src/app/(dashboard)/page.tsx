@@ -8,7 +8,7 @@ import {
   Scale,
   Wrench,
 } from 'lucide-react';
-import { getAuthContext, DEFAULT_APP_SETTINGS, resolveUiAccessConfig } from '@/lib/supabase/auth';
+import { getAuthContext, DEFAULT_APP_SETTINGS, hasOperatorPermission, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import {
   getDashboardStats,
   getPipesWithActiveCalibration,
@@ -35,8 +35,10 @@ export default async function DashboardPage() {
 
   const settings = ctx?.settings || DEFAULT_APP_SETTINGS;
   const uiConfig = resolveUiAccessConfig(settings.ui_access_config);
-  const canIssue = ctx ? ['admin', 'operator'].includes(ctx.profile.role) : false;
-  const canManagePipes = !ctx || ctx.profile.role === 'admin' || (ctx.profile.role === 'operator' && uiConfig.operatorAccess.canManagePipes);
+  const canIssue = ctx ? hasOperatorPermission(ctx, 'canIssueMaterial') : false;
+  const canReturn = ctx ? hasOperatorPermission(ctx, 'canReturnMaterial') : false;
+  const canViewEmployees = ctx ? hasOperatorPermission(ctx, 'showEmployees') || ctx.profile.role === 'viewer' : false;
+  const canManagePipes = !ctx || hasOperatorPermission(ctx, 'canManagePipes');
 
   if (ctx?.profile.role === 'operator' && !uiConfig.operatorAccess.showDashboard) {
     redirect('/transactions');
@@ -56,28 +58,30 @@ export default async function DashboardPage() {
           </div>
           {uiConfig.dashboard.showQuickActions && (
             <div className="flex flex-wrap items-center gap-2.5">
-            {canIssue && (
-              <>
+              {canIssue && (
                 <Link href="/transactions?type=issue">
                   <Button variant="primary" size="sm">
                     <ArrowUpRight className="h-4 w-4" />
                     Issue Material
                   </Button>
                 </Link>
+              )}
+              {canReturn && (
                 <Link href="/transactions?type=return">
                   <Button variant="secondary" size="sm">
                     <RotateCcw className="h-4 w-4" />
                     Record Return
                   </Button>
                 </Link>
+              )}
+              {canViewEmployees && (
                 <Link href="/employees">
                   <Button variant="outline" size="sm">
                     <UserPlus className="h-4 w-4" />
                     Employees
                   </Button>
                 </Link>
-              </>
-            )}
+              )}
             {canManagePipes && (
               <Link href="/pipes">
                 <Button variant="outline" size="sm">

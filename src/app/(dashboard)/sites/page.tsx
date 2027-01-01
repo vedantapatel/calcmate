@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { DEFAULT_APP_SETTINGS, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
+import { DEFAULT_APP_SETTINGS, hasEmployeePermission, hasOperatorPermission, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import {
   computeIssuesWithBalances,
   getAllEmployees,
@@ -60,6 +60,22 @@ export default async function SitesPage() {
   }
   const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
   const isAdmin = ctx.profile.role === 'admin';
+  const isEmployeeRole = ctx.profile.role === 'employee';
+  const sitePermissions = {
+    canAddSite: isEmployeeRole
+      ? hasEmployeePermission(ctx, 'canAddSite')
+      : hasOperatorPermission(ctx, 'canAddSite'),
+    canToggleSiteStatus: hasOperatorPermission(ctx, 'canToggleSiteStatus'),
+    canDeleteSite: hasOperatorPermission(ctx, 'canDeleteSite'),
+    canIssueMaterial: hasOperatorPermission(ctx, 'canIssueMaterial'),
+    canReturnMaterial: hasOperatorPermission(ctx, 'canReturnMaterial'),
+    canEditIssueEntry: hasOperatorPermission(ctx, 'canEditIssueEntry'),
+    canEditReturnEntry: hasOperatorPermission(ctx, 'canEditReturnEntry'),
+    canDeleteIssueEntry: hasOperatorPermission(ctx, 'canDeleteIssueEntry'),
+    canToggleIssueCompletion: hasOperatorPermission(ctx, 'canToggleIssueCompletion'),
+    canReviewReturnRequests: hasOperatorPermission(ctx, 'canReviewReturnRequests'),
+    showReturnRequests: !isEmployeeRole || hasEmployeePermission(ctx, 'showSiteReturnRequests'),
+  };
 
   const issues = issRes.data || [];
   const returns = retRes.data || [];
@@ -93,6 +109,7 @@ export default async function SitesPage() {
           requireRollSelection={settings.require_roll_selection ?? false}
           canTransact={canTransact}
           isAdmin={isAdmin}
+          permissions={sitePermissions}
         />
       </FadeInSlide>
     </div>

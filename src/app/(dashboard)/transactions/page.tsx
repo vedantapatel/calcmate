@@ -1,4 +1,5 @@
-import { DEFAULT_APP_SETTINGS, requireAuth } from '@/lib/supabase/auth';
+import { redirect } from 'next/navigation';
+import { DEFAULT_APP_SETTINGS, hasOperatorPermission, requireAuth } from '@/lib/supabase/auth';
 import {
   computeIssuesWithBalances,
   getAllEmployees,
@@ -46,7 +47,16 @@ export default async function MaterialTransactionsPage({
   ]);
 
   const settings = ctx.settings || DEFAULT_APP_SETTINGS;
-  const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
+  if (ctx.profile.role === 'operator' && !hasOperatorPermission(ctx, 'showTransactions')) {
+    redirect('/');
+  }
+  const canIssueMaterial = hasOperatorPermission(ctx, 'canIssueMaterial');
+  const canReturnMaterial = hasOperatorPermission(ctx, 'canReturnMaterial');
+  const canEditIssueEntry = hasOperatorPermission(ctx, 'canEditIssueEntry');
+  const canEditReturnEntry = hasOperatorPermission(ctx, 'canEditReturnEntry');
+  const canDeleteIssueEntry = hasOperatorPermission(ctx, 'canDeleteIssueEntry');
+  const canToggleIssueCompletion = hasOperatorPermission(ctx, 'canToggleIssueCompletion');
+  const canTransact = canIssueMaterial || canReturnMaterial;
   const isAdmin = ctx.profile.role === 'admin';
 
   const issues = issRes.data || [];
@@ -61,9 +71,9 @@ export default async function MaterialTransactionsPage({
   let initialType: TransactionOperationType = '';
   if (!canTransact || params.type === 'history') {
     initialType = 'history';
-  } else if (params.type === 'issue' || params.pipeId) {
+  } else if ((params.type === 'issue' || params.pipeId) && canIssueMaterial) {
     initialType = 'issue';
-  } else if (params.type === 'return') {
+  } else if (params.type === 'return' && canReturnMaterial) {
     initialType = 'return';
   }
 
@@ -94,6 +104,12 @@ export default async function MaterialTransactionsPage({
           precision={settings.display_precision_ft}
           requireRollSelection={settings.require_roll_selection ?? false}
           canTransact={canTransact}
+          canIssueMaterial={canIssueMaterial}
+          canReturnMaterial={canReturnMaterial}
+          canEditIssueEntry={canEditIssueEntry}
+          canEditReturnEntry={canEditReturnEntry}
+          canDeleteIssueEntry={canDeleteIssueEntry}
+          canToggleIssueCompletion={canToggleIssueCompletion}
           isAdmin={isAdmin}
           initialType={initialType}
           initialIssueParams={params}

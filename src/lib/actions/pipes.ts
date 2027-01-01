@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { assertServerRole } from '@/lib/supabase/auth';
+import { assertOperatorPermission } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import {
   calibrationSchema,
@@ -23,7 +23,7 @@ export async function createPipeSpecificationAction(
   raw: unknown
 ): Promise<ActionResult<PipeSpecification>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canAddPipe');
     const parsed = pipeSpecificationSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid pipe data' };
@@ -86,7 +86,7 @@ export async function updatePipeSpecificationAction(
   raw: unknown
 ): Promise<ActionResult<PipeSpecification>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canEditPipe');
     const parsed = pipeSpecificationSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid pipe data' };
@@ -158,7 +158,7 @@ export async function createCalibrationRevisionAction(
   raw: unknown
 ): Promise<ActionResult<PipeCalibrationRevision>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canManageCalibrations');
     const parsed = calibrationSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid calibration data' };
@@ -216,7 +216,7 @@ export async function activateCalibrationRevisionAction(
   revisionId: string
 ): Promise<ActionResult<PipeCalibrationRevision>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canManageCalibrations');
     const supabase = await createClient();
     const { data, error } = await supabase.rpc('activate_calibration_revision', {
       p_revision_id: revisionId,
@@ -244,7 +244,7 @@ export async function createMaterialRollAction(
   raw: unknown
 ): Promise<ActionResult<MaterialRoll>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canAddRoll');
     const parsed = materialRollSchema.safeParse(raw);
     if (!parsed.success) {
       return {
@@ -294,7 +294,7 @@ export async function updateMaterialRollAction(
   raw: unknown
 ): Promise<ActionResult<MaterialRoll>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canEditRoll');
     const parsed = materialRollSchema.safeParse(raw);
     if (!parsed.success) {
       return {
@@ -341,7 +341,7 @@ export async function deleteMaterialRollAction(
   rollId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canDeleteRoll');
     const supabase = await createClient();
     const { error } = await supabase
       .from('material_rolls')
@@ -372,7 +372,7 @@ export async function togglePipeStatusAction(
   status: 'active' | 'inactive'
 ): Promise<ActionResult<PipeSpecification>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canTogglePipeStatus');
     const supabase = await createClient();
 
     const { data, error } = await supabase
@@ -415,7 +415,7 @@ export async function deletePipeSpecificationAction(
   pipeId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const ctx = await assertServerRole(['admin']);
+    const ctx = await assertOperatorPermission('canDeletePipe');
     const supabase = await createClient();
 
     const { count } = await supabase
@@ -476,7 +476,7 @@ export async function toggleMaterialRollStatusAction(
   status: 'active' | 'inactive'
 ): Promise<ActionResult<MaterialRoll>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canToggleRollStatus');
     const supabase = await createClient();
     const { data, error } = await supabase
       .from('material_rolls')
@@ -513,7 +513,7 @@ export async function getRollHistoryAction(
   rollId: string
 ): Promise<ActionResult<RollHistoryData>> {
   try {
-    await assertServerRole(['admin']);
+    await assertOperatorPermission('canManagePipes');
     const parsedId = z.string().uuid('Invalid roll ID').safeParse(rollId);
     if (!parsedId.success) {
       return { ok: false, error: 'Invalid roll ID' };
