@@ -33,13 +33,16 @@ export default async function ReportsPage() {
   if (ctx.profile.role === 'operator' && !hasOperatorPermission(ctx, 'showReports')) {
     redirect('/');
   }
+  if (ctx.profile.role === 'admin' && !hasOperatorPermission(ctx, 'showReports')) {
+    redirect('/settings');
+  }
   if (ctx.profile.role === 'employee' && !hasEmployeePermission(ctx, 'showReports')) {
     redirect('/calculator');
   }
   const canExportReports =
-    ctx.profile.role === 'admin' ||
     ctx.profile.role === 'viewer' ||
-    (ctx.profile.role === 'operator' && hasOperatorPermission(ctx, 'canExportReports'));
+    ((ctx.profile.role === 'admin' || ctx.profile.role === 'operator') &&
+      hasOperatorPermission(ctx, 'canExportReports'));
   const issues = issRes.data || [];
   const returns = retRes.data || [];
 

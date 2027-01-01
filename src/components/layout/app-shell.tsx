@@ -163,6 +163,17 @@ export function AppShell({ children, businessName, profile, uiConfig }: AppShell
 
     if (!uiConfig) return true;
 
+    if (profile.role === 'admin') {
+      if (item.href === '/') return uiConfig.adminAccess.showDashboard;
+      if (item.href === '/sites') return uiConfig.adminAccess.showSites;
+      if (item.href === '/transactions') return uiConfig.adminAccess.showTransactions;
+      if (item.href === '/employees') return uiConfig.adminAccess.showEmployees;
+      if (item.href === '/pipes') return uiConfig.adminAccess.showPipes;
+      if (item.href === '/reports') return uiConfig.adminAccess.showReports;
+      if (item.href === '/audit-logs') return uiConfig.adminAccess.showAuditLogs;
+      if (item.href === '/settings') return true;
+    }
+
     if (profile.role === 'employee') {
       if (item.href === '/') return uiConfig.employeeAccess.showDashboard;
       if (item.href === '/calculator') return uiConfig.employeeAccess.showCalculator;

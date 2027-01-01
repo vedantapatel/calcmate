@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { assertOperatorPermission, assertServerRole } from '@/lib/supabase/auth';
+import { assertOperatorPermission, assertServerRole, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { calculateCopperLength, toGrams } from '@/lib/calc/copper';
 import {
@@ -192,24 +192,30 @@ export async function createIssueTransactionAction(
         }
       }
 
-      if (roll.initial_weight_g !== null && roll.initial_weight_g !== undefined) {
-        const remW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
-        if (new Decimal(calcDataNetWeightG).gt(remW)) {
-          return {
-            ok: false,
-            error: `Issue weight (${calcDataNetWeightG} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
-          };
-        }
-      } else if (
-        roll.initial_length_ft !== null &&
-        roll.initial_length_ft !== undefined
-      ) {
-        const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
-        if (new Decimal(calcDataLengthFt).gt(remL)) {
-          return {
-            ok: false,
-            error: `Issue length (${calcDataLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
-          };
+      const allowNegativeRollStock =
+        resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules
+          .allowNegativeRollStock;
+
+      if (!allowNegativeRollStock) {
+        if (roll.initial_weight_g !== null && roll.initial_weight_g !== undefined) {
+          const remW = Decimal.max(0, new Decimal(roll.initial_weight_g).minus(usedW));
+          if (new Decimal(calcDataNetWeightG).gt(remW)) {
+            return {
+              ok: false,
+              error: `Issue weight (${calcDataNetWeightG} g) exceeds remaining balance in roll "${roll.roll_name}" (${remW.toFixed(2)} g).`,
+            };
+          }
+        } else if (
+          roll.initial_length_ft !== null &&
+          roll.initial_length_ft !== undefined
+        ) {
+          const remL = Decimal.max(0, new Decimal(roll.initial_length_ft).minus(usedL));
+          if (new Decimal(calcDataLengthFt).gt(remL)) {
+            return {
+              ok: false,
+              error: `Issue length (${calcDataLengthFt} ft) exceeds remaining balance in roll "${roll.roll_name}" (${remL.toFixed(2)} ft).`,
+            };
+          }
         }
       }
     }
@@ -401,12 +407,36 @@ export async function reverseTransactionAction(
   reason: string
 ): Promise<ActionResult<Record<string, unknown>>> {
   try {
-    await assertOperatorPermission('canReverseTransaction');
+    const ctx = await assertOperatorPermission('canReverseTransaction');
     if (!reason || reason.trim().length < 3) {
       return { ok: false, error: 'Please provide a clear reversal reason (min 3 chars).' };
     }
 
     const supabase = await createClient();
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
+
+    if (
+      entityType === 'issue_transaction' &&
+      calcRules.reverseIssueWithReturnsPolicy === 'cascade_reverse_returns'
+    ) {
+      const { data: linkedReturns } = await supabase
+        .from('return_transactions')
+        .select('id')
+        .eq('issue_transaction_id', transactionId)
+        .eq('status', 'posted');
+
+      for (const ret of linkedReturns || []) {
+        const { error: retErr } = await supabase.rpc('reverse_transaction', {
+          p_entity_type: 'return_transaction',
+          p_transaction_id: ret.id,
+          p_reason: `Cascade reversal: ${reason.trim()}`,
+        });
+        if (retErr) {
+          return { ok: false, error: retErr.message };
+        }
+      }
+    }
+
     const { data, error } = await supabase.rpc('reverse_transaction', {
       p_entity_type: entityType,
       p_transaction_id: transactionId,
@@ -440,12 +470,28 @@ export async function deleteIssueEntryAction(
   issueId: string
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertOperatorPermission('canDeleteIssueEntry');
+    const ctx = await assertOperatorPermission('canDeleteIssueEntry');
     if (!issueId) {
       return { ok: false, error: 'Entry ID is required.' };
     }
 
     const supabase = await createClient();
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
+    if (calcRules.deleteIssueWithReturnsPolicy === 'block_if_returns') {
+      const { count } = await supabase
+        .from('return_transactions')
+        .select('*', { count: 'exact', head: true })
+        .eq('issue_transaction_id', issueId)
+        .eq('status', 'posted');
+      if ((count || 0) > 0) {
+        return {
+          ok: false,
+          error:
+            'Cannot delete this issue entry because it has linked return entries (configured in Calculation & Dependency Rules).',
+        };
+      }
+    }
+
     const { error } = await supabase.rpc('delete_issue_entry', {
       p_issue_id: issueId,
     });

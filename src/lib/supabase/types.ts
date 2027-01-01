@@ -9,11 +9,74 @@ export type EmployeeHistoryViewMode = 'both' | 'site_wise' | 'material_wise';
 
 export type AdminAccentTheme = 'copper' | 'blue' | 'emerald' | 'slate' | 'violet';
 
+export type CalibrationChangeImpact = 'future_only' | 'recalculate_open_issues';
+export type ReturnExceedsBehavior = 'block_over_tolerance' | 'allow_excess';
+export type DeleteIssueReturnsPolicy = 'cascade_delete' | 'block_if_returns';
+export type ReverseIssueReturnsPolicy = 'block_if_returns' | 'cascade_reverse_returns';
+export type DeleteSitePolicy = 'cascade_delete_entries' | 'unlink_site_name' | 'block_if_entries';
+export type DeleteEmployeePolicy =
+  | 'choose_each_time'
+  | 'always_anonymize'
+  | 'always_delete_entries'
+  | 'block_if_entries';
+export type DeleteRollPolicy = 'unlink_keep_entries' | 'block_if_used';
+export type DeletePipePolicy = 'block_if_used' | 'deactivate_instead';
+
 export interface UiAccessConfig {
   adminUi: {
     accentColor: AdminAccentTheme;
     compactSidebar: boolean;
     customTagline: string;
+  };
+  adminAccess: {
+    // Admin Portal Visibility
+    showDashboard: boolean;
+    showSites: boolean;
+    showTransactions: boolean;
+    showEmployees: boolean;
+    showUsersTab: boolean;
+    showPipes: boolean;
+    showReports: boolean;
+    showAuditLogs: boolean;
+    allowResetAllData: boolean;
+    // Admin Action Locks
+    canIssueMaterial: boolean;
+    canReturnMaterial: boolean;
+    canEditIssueEntry: boolean;
+    canEditReturnEntry: boolean;
+    canDeleteIssueEntry: boolean;
+    canReverseTransaction: boolean;
+    canToggleIssueCompletion: boolean;
+    canReviewReturnRequests: boolean;
+    canAddSite: boolean;
+    canToggleSiteStatus: boolean;
+    canDeleteSite: boolean;
+    canAddEmployee: boolean;
+    canEditEmployee: boolean;
+    canToggleEmployeeStatus: boolean;
+    canDeleteEmployee: boolean;
+    canAddPipe: boolean;
+    canEditPipe: boolean;
+    canTogglePipeStatus: boolean;
+    canDeletePipe: boolean;
+    canManageCalibrations: boolean;
+    canAddRoll: boolean;
+    canEditRoll: boolean;
+    canToggleRollStatus: boolean;
+    canDeleteRoll: boolean;
+    canExportReports: boolean;
+  };
+  calculationRules: {
+    calibrationChangeImpact: CalibrationChangeImpact;
+    allowNegativeRollStock: boolean;
+    clampStockAtZero: boolean;
+    returnExceedsBehavior: ReturnExceedsBehavior;
+    deleteIssueWithReturnsPolicy: DeleteIssueReturnsPolicy;
+    reverseIssueWithReturnsPolicy: ReverseIssueReturnsPolicy;
+    deleteSitePolicy: DeleteSitePolicy;
+    deleteEmployeePolicy: DeleteEmployeePolicy;
+    deleteRollPolicy: DeleteRollPolicy;
+    deletePipePolicy: DeletePipePolicy;
   };
   dashboard: {
     showQuickActions: boolean;

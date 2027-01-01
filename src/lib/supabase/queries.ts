@@ -1,4 +1,5 @@
 import Decimal from 'decimal.js';
+import { resolveUiAccessConfig } from './auth';
 import { createClient, isServerSupabaseConfigured } from './server';
 import type {
   AuditLog,
@@ -54,12 +55,18 @@ export async function getPipesWithActiveCalibration(): Promise<
       .eq('status', 'posted'),
     supabase
       .from('app_settings')
-      .select('restock_returns_to_roll')
+      .select('restock_returns_to_roll, ui_access_config')
       .limit(1)
-      .maybeSingle<{ restock_returns_to_roll?: boolean }>(),
+      .maybeSingle<{
+        restock_returns_to_roll?: boolean;
+        ui_access_config?: Record<string, unknown> | null;
+      }>(),
   ]);
 
   const restockReturnsToRoll = settingsRow?.restock_returns_to_roll ?? true;
+  const clampStockAtZero =
+    resolveUiAccessConfig(settingsRow?.ui_access_config).calculationRules
+      .clampStockAtZero;
 
   const revMap = new Map<string, PipeCalibrationRevision>();
   (revisions || []).forEach((rev) => {
@@ -126,13 +133,22 @@ export async function getPipesWithActiveCalibration(): Promise<
       w: new Decimal(0),
       l: new Decimal(0),
     };
-    const remW =
+    const rawRemW =
       roll.initial_weight_g !== null && roll.initial_weight_g !== undefined
-        ? Decimal.max(0, new Decimal(roll.initial_weight_g).minus(used.w)).toFixed(4)
+        ? new Decimal(roll.initial_weight_g).minus(used.w)
+        : null;
+    const rawRemL =
+      roll.initial_length_ft !== null && roll.initial_length_ft !== undefined
+        ? new Decimal(roll.initial_length_ft).minus(used.l)
+        : null;
+
+    const remW =
+      rawRemW !== null
+        ? (clampStockAtZero ? Decimal.max(0, rawRemW) : rawRemW).toFixed(4)
         : null;
     const remL =
-      roll.initial_length_ft !== null && roll.initial_length_ft !== undefined
-        ? Decimal.max(0, new Decimal(roll.initial_length_ft).minus(used.l)).toFixed(4)
+      rawRemL !== null
+        ? (clampStockAtZero ? Decimal.max(0, rawRemL) : rawRemL).toFixed(4)
         : null;
 
     const list = rollsByPipe.get(roll.pipe_specification_id) || [];
@@ -175,13 +191,21 @@ export async function getPipesWithActiveCalibration(): Promise<
       remW = hasRollW ? rollRemW.toFixed(4) : null;
       remL = hasRollL ? rollRemL.toFixed(4) : null;
     } else {
-      remW =
+      const rawPipeRemW =
         pipe.initial_weight_g !== null && pipe.initial_weight_g !== undefined
-          ? Decimal.max(0, new Decimal(pipe.initial_weight_g).minus(used.w)).toFixed(4)
+          ? new Decimal(pipe.initial_weight_g).minus(used.w)
+          : null;
+      const rawPipeRemL =
+        pipe.initial_length_ft !== null && pipe.initial_length_ft !== undefined
+          ? new Decimal(pipe.initial_length_ft).minus(used.l)
+          : null;
+      remW =
+        rawPipeRemW !== null
+          ? (clampStockAtZero ? Decimal.max(0, rawPipeRemW) : rawPipeRemW).toFixed(4)
           : null;
       remL =
-        pipe.initial_length_ft !== null && pipe.initial_length_ft !== undefined
-          ? Decimal.max(0, new Decimal(pipe.initial_length_ft).minus(used.l)).toFixed(4)
+        rawPipeRemL !== null
+          ? (clampStockAtZero ? Decimal.max(0, rawPipeRemL) : rawPipeRemL).toFixed(4)
           : null;
     }
 

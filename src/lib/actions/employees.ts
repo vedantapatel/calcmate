@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { assertOperatorPermission } from '@/lib/supabase/auth';
+import { assertOperatorPermission, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { employeeSchema } from '@/lib/validations/schemas';
 import type { Employee } from '@/lib/supabase/types';
@@ -181,11 +181,34 @@ export async function deleteEmployeeAction(
   entryMode: 'anonymize' | 'delete_entries'
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertOperatorPermission('canDeleteEmployee');
+    const ctx = await assertOperatorPermission('canDeleteEmployee');
     const supabase = await createClient();
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
+
+    if (calcRules.deleteEmployeePolicy === 'block_if_entries') {
+      const { count } = await supabase
+        .from('issue_transactions')
+        .select('*', { count: 'exact', head: true })
+        .eq('employee_id', employeeId);
+      if ((count || 0) > 0) {
+        return {
+          ok: false,
+          error:
+            'Cannot delete employee because they have recorded entries (configured in Calculation & Dependency Rules).',
+        };
+      }
+    }
+
+    const effectiveMode: 'anonymize' | 'delete_entries' =
+      calcRules.deleteEmployeePolicy === 'always_anonymize'
+        ? 'anonymize'
+        : calcRules.deleteEmployeePolicy === 'always_delete_entries'
+          ? 'delete_entries'
+          : entryMode;
+
     const { error } = await supabase.rpc('admin_delete_employee', {
       p_employee_id: employeeId,
-      p_entry_mode: entryMode,
+      p_entry_mode: effectiveMode,
     });
 
     if (error) {

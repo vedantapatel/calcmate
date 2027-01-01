@@ -9,7 +9,7 @@ import { formatDateTimeInTz } from '@/lib/utils/format';
 export default async function AuditLogsPage() {
   const ctx = await requireAuth(['admin', 'operator']);
   if (!hasOperatorPermission(ctx, 'showAuditLogs')) {
-    redirect('/');
+    redirect(ctx.profile.role === 'admin' ? '/settings' : '/');
   }
   const logs = await getRecentAuditLogs(100);
 

@@ -17,6 +17,54 @@ export const DEFAULT_UI_ACCESS_CONFIG: UiAccessConfig = {
     compactSidebar: false,
     customTagline: 'Calculator-first material issue & return operations',
   },
+  adminAccess: {
+    showDashboard: true,
+    showSites: true,
+    showTransactions: true,
+    showEmployees: true,
+    showUsersTab: true,
+    showPipes: true,
+    showReports: true,
+    showAuditLogs: true,
+    allowResetAllData: true,
+    canIssueMaterial: true,
+    canReturnMaterial: true,
+    canEditIssueEntry: true,
+    canEditReturnEntry: true,
+    canDeleteIssueEntry: true,
+    canReverseTransaction: true,
+    canToggleIssueCompletion: true,
+    canReviewReturnRequests: true,
+    canAddSite: true,
+    canToggleSiteStatus: true,
+    canDeleteSite: true,
+    canAddEmployee: true,
+    canEditEmployee: true,
+    canToggleEmployeeStatus: true,
+    canDeleteEmployee: true,
+    canAddPipe: true,
+    canEditPipe: true,
+    canTogglePipeStatus: true,
+    canDeletePipe: true,
+    canManageCalibrations: true,
+    canAddRoll: true,
+    canEditRoll: true,
+    canToggleRollStatus: true,
+    canDeleteRoll: true,
+    canExportReports: true,
+  },
+  calculationRules: {
+    calibrationChangeImpact: 'future_only',
+    allowNegativeRollStock: false,
+    clampStockAtZero: true,
+    returnExceedsBehavior: 'block_over_tolerance',
+    deleteIssueWithReturnsPolicy: 'cascade_delete',
+    reverseIssueWithReturnsPolicy: 'block_if_returns',
+    deleteSitePolicy: 'cascade_delete_entries',
+    deleteEmployeePolicy: 'choose_each_time',
+    deleteRollPolicy: 'unlink_keep_entries',
+    deletePipePolicy: 'block_if_used',
+  },
   dashboard: {
     showQuickActions: true,
     showCalculator: true,
@@ -85,6 +133,14 @@ export function resolveUiAccessConfig(
     adminUi: {
       ...DEFAULT_UI_ACCESS_CONFIG.adminUi,
       ...(raw?.adminUi || {}),
+    },
+    adminAccess: {
+      ...DEFAULT_UI_ACCESS_CONFIG.adminAccess,
+      ...(raw?.adminAccess || {}),
+    },
+    calculationRules: {
+      ...DEFAULT_UI_ACCESS_CONFIG.calculationRules,
+      ...(raw?.calculationRules || {}),
     },
     dashboard: {
       ...DEFAULT_UI_ACCESS_CONFIG.dashboard,
@@ -224,9 +280,18 @@ export function hasOperatorPermission(
   ctx: Pick<AuthContext, 'profile' | 'settings'>,
   permission: OperatorPermission
 ): boolean {
-  if (ctx.profile.role === 'admin') return true;
-  if (ctx.profile.role !== 'operator') return false;
   const uiConfig = resolveUiAccessConfig(ctx.settings.ui_access_config);
+  if (ctx.profile.role === 'admin') {
+    if (permission === 'canManagePipes') {
+      return Boolean(uiConfig.adminAccess.showPipes);
+    }
+    const adminKey = permission as keyof UiAccessConfig['adminAccess'];
+    if (adminKey in uiConfig.adminAccess) {
+      return Boolean(uiConfig.adminAccess[adminKey]);
+    }
+    return true;
+  }
+  if (ctx.profile.role !== 'operator') return false;
   return Boolean(uiConfig.operatorAccess[permission]);
 }
 

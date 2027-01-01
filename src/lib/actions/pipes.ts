@@ -2,7 +2,8 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { assertOperatorPermission } from '@/lib/supabase/auth';
+import Decimal from 'decimal.js';
+import { assertOperatorPermission, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import {
   calibrationSchema,
@@ -158,7 +159,7 @@ export async function createCalibrationRevisionAction(
   raw: unknown
 ): Promise<ActionResult<PipeCalibrationRevision>> {
   try {
-    await assertOperatorPermission('canManageCalibrations');
+    const ctx = await assertOperatorPermission('canManageCalibrations');
     const parsed = calibrationSchema.safeParse(raw);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid calibration data' };
@@ -198,12 +199,44 @@ export async function createCalibrationRevisionAction(
       return { ok: false, error: error.message };
     }
 
+    const rev = data as PipeCalibrationRevision;
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
+    if (
+      rev.is_active &&
+      calcRules.calibrationChangeImpact === 'recalculate_open_issues'
+    ) {
+      const { data: openIssues } = await supabase
+        .from('issue_transactions')
+        .select('id, net_weight_g')
+        .eq('pipe_specification_id', rev.pipe_specification_id)
+        .eq('status', 'posted')
+        .eq('is_completed', false);
+
+      const gPerFt = new Decimal(rev.grams_per_foot);
+      if (gPerFt.gt(0)) {
+        for (const iss of openIssues || []) {
+          const newLen = new Decimal(iss.net_weight_g)
+            .div(gPerFt)
+            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+            .toFixed(4);
+          await supabase
+            .from('issue_transactions')
+            .update({
+              grams_per_foot_snapshot: rev.grams_per_foot,
+              calculated_length_ft: newLen,
+            })
+            .eq('id', iss.id);
+        }
+      }
+    }
+
     revalidatePath('/pipes');
     revalidatePath('/calculator');
     revalidatePath('/transactions');
     revalidatePath('/issues');
+    revalidatePath('/sites');
     revalidatePath('/');
-    return { ok: true, data: data as PipeCalibrationRevision };
+    return { ok: true, data: rev };
   } catch (err) {
     return {
       ok: false,
@@ -216,7 +249,7 @@ export async function activateCalibrationRevisionAction(
   revisionId: string
 ): Promise<ActionResult<PipeCalibrationRevision>> {
   try {
-    await assertOperatorPermission('canManageCalibrations');
+    const ctx = await assertOperatorPermission('canManageCalibrations');
     const supabase = await createClient();
     const { data, error } = await supabase.rpc('activate_calibration_revision', {
       p_revision_id: revisionId,
@@ -226,12 +259,41 @@ export async function activateCalibrationRevisionAction(
       return { ok: false, error: error.message };
     }
 
+    const rev = data as PipeCalibrationRevision;
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
+    if (calcRules.calibrationChangeImpact === 'recalculate_open_issues') {
+      const { data: openIssues } = await supabase
+        .from('issue_transactions')
+        .select('id, net_weight_g')
+        .eq('pipe_specification_id', rev.pipe_specification_id)
+        .eq('status', 'posted')
+        .eq('is_completed', false);
+
+      const gPerFt = new Decimal(rev.grams_per_foot);
+      if (gPerFt.gt(0)) {
+        for (const iss of openIssues || []) {
+          const newLen = new Decimal(iss.net_weight_g)
+            .div(gPerFt)
+            .toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+            .toFixed(4);
+          await supabase
+            .from('issue_transactions')
+            .update({
+              grams_per_foot_snapshot: rev.grams_per_foot,
+              calculated_length_ft: newLen,
+            })
+            .eq('id', iss.id);
+        }
+      }
+    }
+
     revalidatePath('/pipes');
     revalidatePath('/calculator');
     revalidatePath('/transactions');
     revalidatePath('/issues');
+    revalidatePath('/sites');
     revalidatePath('/');
-    return { ok: true, data: data as PipeCalibrationRevision };
+    return { ok: true, data: rev };
   } catch (err) {
     return {
       ok: false,
@@ -341,8 +403,23 @@ export async function deleteMaterialRollAction(
   rollId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await assertOperatorPermission('canDeleteRoll');
+    const ctx = await assertOperatorPermission('canDeleteRoll');
     const supabase = await createClient();
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
+    if (calcRules.deleteRollPolicy === 'block_if_used') {
+      const { count } = await supabase
+        .from('issue_transactions')
+        .select('*', { count: 'exact', head: true })
+        .eq('roll_id', rollId);
+      if ((count || 0) > 0) {
+        return {
+          ok: false,
+          error:
+            'Cannot delete roll because it has linked issue transactions (configured in Calculation & Dependency Rules).',
+        };
+      }
+    }
+
     const { error } = await supabase
       .from('material_rolls')
       .delete()
@@ -423,7 +500,24 @@ export async function deletePipeSpecificationAction(
       .select('*', { count: 'exact', head: true })
       .eq('pipe_specification_id', pipeId);
 
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
     if ((count || 0) > 0) {
+      if (calcRules.deletePipePolicy === 'deactivate_instead') {
+        const { error: deactErr } = await supabase
+          .from('pipe_specifications')
+          .update({ status: 'inactive' })
+          .eq('id', pipeId);
+        if (deactErr) {
+          return { ok: false, error: deactErr.message };
+        }
+        revalidatePath('/pipes');
+        revalidatePath('/calculator');
+        revalidatePath('/transactions');
+        revalidatePath('/issues');
+        revalidatePath('/sites');
+        revalidatePath('/');
+        return { ok: true, data: { id: pipeId } };
+      }
       return {
         ok: false,
         error:

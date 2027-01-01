@@ -50,6 +50,9 @@ export default async function MaterialTransactionsPage({
   if (ctx.profile.role === 'operator' && !hasOperatorPermission(ctx, 'showTransactions')) {
     redirect('/');
   }
+  if (ctx.profile.role === 'admin' && !hasOperatorPermission(ctx, 'showTransactions')) {
+    redirect('/settings');
+  }
   const canIssueMaterial = hasOperatorPermission(ctx, 'canIssueMaterial');
   const canReturnMaterial = hasOperatorPermission(ctx, 'canReturnMaterial');
   const canEditIssueEntry = hasOperatorPermission(ctx, 'canEditIssueEntry');

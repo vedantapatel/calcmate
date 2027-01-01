@@ -6,6 +6,7 @@ import {
   assertServerRole,
   hasEmployeePermission,
   hasOperatorPermission,
+  resolveUiAccessConfig,
 } from '@/lib/supabase/auth';
 import { createClient } from '@/lib/supabase/server';
 import { siteSchema } from '@/lib/validations/schemas';
@@ -75,19 +76,45 @@ export async function deleteSiteAction(
   siteName: string
 ): Promise<ActionResult<boolean>> {
   try {
-    await assertOperatorPermission('canDeleteSite');
+    const ctx = await assertOperatorPermission('canDeleteSite');
     const trimmed = siteName.trim();
     if (!trimmed) {
       return { ok: false, error: 'Site name is required.' };
     }
 
     const supabase = await createClient();
-    const { error } = await supabase.rpc('delete_site_and_entries', {
-      p_site_name: trimmed,
-    });
+    const calcRules = resolveUiAccessConfig(ctx.settings.ui_access_config).calculationRules;
 
-    if (error) {
-      return { ok: false, error: error.message };
+    if (calcRules.deleteSitePolicy === 'block_if_entries') {
+      const { count } = await supabase
+        .from('issue_transactions')
+        .select('*', { count: 'exact', head: true })
+        .eq('site_name', trimmed);
+      if ((count || 0) > 0) {
+        return {
+          ok: false,
+          error:
+            'Cannot delete site because it has recorded issue entries (configured in Calculation & Dependency Rules).',
+        };
+      }
+    }
+
+    if (calcRules.deleteSitePolicy === 'unlink_site_name') {
+      const { error: siteErr } = await supabase
+        .from('sites')
+        .delete()
+        .eq('site_name', trimmed);
+      if (siteErr) {
+        return { ok: false, error: siteErr.message };
+      }
+    } else {
+      const { error } = await supabase.rpc('delete_site_and_entries', {
+        p_site_name: trimmed,
+      });
+
+      if (error) {
+        return { ok: false, error: error.message };
+      }
     }
 
     revalidatePath('/');

@@ -43,6 +43,9 @@ export default async function DashboardPage() {
   if (ctx?.profile.role === 'operator' && !uiConfig.operatorAccess.showDashboard) {
     redirect('/transactions');
   }
+  if (ctx?.profile.role === 'admin' && !uiConfig.adminAccess.showDashboard) {
+    redirect('/settings');
+  }
 
   return (
     <div className="space-y-6">

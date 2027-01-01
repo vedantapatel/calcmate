@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { hasOperatorPermission, requireAuth } from '@/lib/supabase/auth';
+import { hasOperatorPermission, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
 import { getAllEmployees, getAllUserProfiles } from '@/lib/supabase/queries';
 import {
   TeamManagementClient,
@@ -16,7 +16,11 @@ export default async function EmployeesPage({
   if (ctx.profile.role === 'operator' && !hasOperatorPermission(ctx, 'showEmployees')) {
     redirect('/');
   }
-  const isAdmin = ctx.profile.role === 'admin';
+  if (ctx.profile.role === 'admin' && !hasOperatorPermission(ctx, 'showEmployees')) {
+    redirect('/settings');
+  }
+  const uiConfig = resolveUiAccessConfig(ctx.settings.ui_access_config);
+  const isAdmin = ctx.profile.role === 'admin' && uiConfig.adminAccess.showUsersTab;
   const canAddEmployee = hasOperatorPermission(ctx, 'canAddEmployee');
   const canEditEmployee = hasOperatorPermission(ctx, 'canEditEmployee');
   const canToggleEmployeeStatus = hasOperatorPermission(ctx, 'canToggleEmployeeStatus');

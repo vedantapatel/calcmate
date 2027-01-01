@@ -58,6 +58,9 @@ export default async function SitesPage() {
   if (ctx.profile.role === 'operator' && !uiConfig.operatorAccess.showSites) {
     redirect('/');
   }
+  if (ctx.profile.role === 'admin' && !uiConfig.adminAccess.showSites) {
+    redirect('/settings');
+  }
   const canTransact = ['admin', 'operator'].includes(ctx.profile.role);
   const isAdmin = ctx.profile.role === 'admin';
   const isEmployeeRole = ctx.profile.role === 'employee';

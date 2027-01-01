@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { DEFAULT_APP_SETTINGS, hasOperatorPermission, requireAuth, resolveUiAccessConfig } from '@/lib/supabase/auth';
+import { DEFAULT_APP_SETTINGS, hasOperatorPermission, requireAuth } from '@/lib/supabase/auth';
 import { getPipesWithActiveCalibration } from '@/lib/supabase/queries';
 import { createClient } from '@/lib/supabase/server';
 import type { PipeCalibrationRevision } from '@/lib/supabase/types';
@@ -8,9 +8,8 @@ import { FadeInSlide } from '@/components/ui/motion-primitives';
 
 export default async function PipesPage() {
   const ctx = await requireAuth(['admin', 'operator']);
-  const uiConfig = resolveUiAccessConfig(ctx.settings.ui_access_config);
-  if (ctx.profile.role === 'operator' && !uiConfig.operatorAccess.canManagePipes) {
-    redirect('/');
+  if (!hasOperatorPermission(ctx, 'canManagePipes')) {
+    redirect(ctx.profile.role === 'admin' ? '/settings' : '/');
   }
   const supabase = await createClient();
 
